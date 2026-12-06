@@ -133,7 +133,7 @@ export function registerDownloadCommands(
     })
 
   nhCmd
-    .subcommand('.cancel', '取消当前进行中的下载')
+    .subcommand('.cancel', '取消当前会话所有进行中的下载')
     .alias('nh取消')
     .action(async ({ session }) => {
       if (!session) return

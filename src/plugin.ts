@@ -83,6 +83,7 @@ export class NhentaiPlugin {
 
   // 清理插件资源，支持热重载
   public dispose(): void {
+    this.nhentaiService?.tasks.clear()
     this.menuService?.dispose()
     this.apiService?.dispose()
     this.processor?.dispose()

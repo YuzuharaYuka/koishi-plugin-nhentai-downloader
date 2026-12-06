@@ -111,8 +111,6 @@ export class StreamProcessor {
     thumb: [DEFAULT_THUMB_CDN],
   }
 
-  private lastFailedIndexes: number[] = []
-
   constructor(
     private config: Config,
     private apiService: ApiService,
@@ -129,10 +127,6 @@ export class StreamProcessor {
       url: `https://${host}/${page.path}`,
       index,
     }))
-  }
-
-  getLastFailedIndexes(): number[] {
-    return this.lastFailedIndexes
   }
 
   /** 统一的单张下载入口：附带回退主机与健康度回报 */
@@ -180,6 +174,7 @@ export class StreamProcessor {
     imageUrls: ImageUrl[],
     onProgress?: (processed: number, total: number) => Promise<void>,
     task?: DownloadTask,
+    failedIndexesOut?: number[],
   ): AsyncGenerator<DownloadedImage> {
     const failedIndexes: number[] = []
     const imageQueue = [...imageUrls]
@@ -254,8 +249,8 @@ export class StreamProcessor {
 
     await allDone
 
-    // 保存失败索引供后续使用，并记录日志
-    this.lastFailedIndexes = failedIndexes
+    // 失败索引只回填给本次调用，避免并发下载时互相覆盖
+    failedIndexesOut?.push(...failedIndexes)
     const successCount = processedCount - failedIndexes.length
     logger.info(
       `图片下载完成: ${successCount}/${imageUrls.length} 成功${failedIndexes.length > 0 ? `, ${failedIndexes.length} 失败` : ''}`,
@@ -426,18 +421,22 @@ export class DownloadManager {
       const throttled = createThrottledProgressUpdate(galleryId, onProgress)
 
       if (outputType === 'img') {
+        // 失败页用本次下载自己的数组收集：同一会话可以同时下载多本，
+        // 不能再用共享字段，否则后完成的下载会读到别人的失败页。
+        const failedIndexes: number[] = []
         const stream = this.streamProcessor.createImageStream(
           galleryId,
           gallery.media_id,
           imageUrls,
           async (processed, total) => throttled(0, processed, total),
           task,
+          failedIndexes,
         )
         return this.downloadAsImages(
           stream,
           filename,
           imageUrls.length,
-          () => this.streamProcessor.getLastFailedIndexes(),
+          () => failedIndexes,
           task,
         )
       }

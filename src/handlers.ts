@@ -838,7 +838,7 @@ export async function handleDownloadCommand(
     }
     await session.send(successMessage)
   } finally {
-    nhentaiService.tasks.finish(key, task)
+    nhentaiService.tasks.finish(task.key, task)
     if (tempPdfPath && shouldCleanupPdf) {
       try {
         await rm(tempPdfPath, { force: true })
@@ -850,16 +850,25 @@ export async function handleDownloadCommand(
   }
 }
 
-/** nh.cancel：取消当前会话进行中的下载 */
+/** nh.cancel：取消当前会话所有进行中的下载 */
 export async function handleCancelCommand(session: Session, nhentaiService: NhentaiService): Promise<void> {
-  const task = nhentaiService.tasks.cancel(taskKey(session))
-  if (!task) {
+  const cancelled = nhentaiService.tasks.cancelScope(taskKey(session))
+  if (!cancelled.length) {
     await session.send('当前没有进行中的下载。')
     return
   }
-  const seconds = Math.round((Date.now() - task.startedAt) / 1000)
-  logger.info(`用户取消下载: 画廊 ${task.galleryId}，已进行 ${seconds}s`)
-  await session.send(`正在取消画廊 ${task.galleryId} 的下载（已进行 ${seconds}s）…`)
+  for (const task of cancelled) {
+    const seconds = Math.round((Date.now() - task.startedAt) / 1000)
+    logger.info(`用户取消下载: 画廊 ${task.galleryId}，已进行 ${seconds}s`)
+  }
+  if (cancelled.length === 1) {
+    const task = cancelled[0]
+    const seconds = Math.round((Date.now() - task.startedAt) / 1000)
+    await session.send(`正在取消画廊 ${task.galleryId} 的下载（已进行 ${seconds}s）…`)
+    return
+  }
+  const list = cancelled.map((task) => task.galleryId).join('、')
+  await session.send(`正在取消 ${cancelled.length} 个下载：画廊 ${list}…`)
 }
 
 /** nh.retry：只补下上一次逐张下载失败的页 */
