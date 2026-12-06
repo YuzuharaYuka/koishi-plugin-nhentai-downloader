@@ -5,6 +5,7 @@ import { Context, Session } from 'koishi'
 import type { Config } from './config'
 import { logger } from './utils'
 import { Processor, initCanvasProcessor } from './processor'
+import { canvasAvailable } from './processors/canvas-processor'
 import { ApiService } from './services/api'
 import { NhentaiService } from './services/nhentai'
 import { MenuService } from './services/menu'
@@ -33,10 +34,14 @@ export class NhentaiPlugin {
     await this.processor.initializeCache()
     this.nhentaiService = new NhentaiService(this.apiService, this.config, this.processor)
 
-    // 初始化菜单服务（仅在图片菜单模式下）
+    // 初始化菜单服务（仅在图片菜单模式下，且 canvas 可用时）
     if (this.config.searchMode === 'menu') {
-      this.menuService = new MenuService(this.config, this.nhentaiService)
-      logger.debug('图片菜单服务已启用')
+      if (canvasAvailable()) {
+        this.menuService = new MenuService(this.config, this.nhentaiService)
+        logger.debug('图片菜单服务已启用')
+      } else {
+        logger.warn('未加载 @napi-rs/canvas，搜索结果改用文字列表')
+      }
     }
 
     this.isInitialized = true

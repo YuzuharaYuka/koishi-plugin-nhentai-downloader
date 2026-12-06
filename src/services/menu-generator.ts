@@ -8,7 +8,8 @@ import type { Gallery, MenuGallery } from '../types'
 import type { Config } from '../config'
 import { logger } from '../utils'
 import { IMAGE_LOAD_TIMEOUT_MS, MENU_BACKGROUND_COLOR, MENU_JPEG_QUALITY } from '../constants'
-import { createCanvas, Image, GlobalFonts } from '../processors/canvas-processor'
+import { createCanvas, createImage, getGlobalFonts } from '../processors/canvas-processor'
+import type { Image } from '../processors/canvas-processor'
 
 // 菜单生成器配置接口：画布宽度由列数与缩略图宽度动态计算
 export interface MenuGeneratorOptions {
@@ -103,11 +104,12 @@ export class MenuGenerator {
 
     try {
       // @napi-rs/canvas 会自动加载系统字体，无需手动注册
-      if (!GlobalFonts || !GlobalFonts.families) {
+      const globalFonts = getGlobalFonts()
+      if (!globalFonts || !globalFonts.families) {
         throw new Error('GlobalFonts 未正确加载')
       }
 
-      const cjkFonts = GlobalFonts.families.filter((font: any) =>
+      const cjkFonts = globalFonts.families.filter((font: any) =>
         CJK_FONT_KEYWORDS.some((keyword) => font.family.toLowerCase().includes(keyword)),
       )
 
@@ -132,7 +134,7 @@ export class MenuGenerator {
   private async decodeImage(buffer: Buffer): Promise<Image | null> {
     if (!buffer || buffer.length === 0) return null
     try {
-      const image = new Image()
+      const image = createImage()
       image.src = buffer
       await Promise.race([
         new Promise<void>((resolve, reject) => {

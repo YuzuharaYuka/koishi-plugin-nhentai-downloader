@@ -8,7 +8,7 @@ import { ImageCache, PdfCache } from './services/cache'
 import type { HttpManager } from './services/http'
 
 import type { CanvasImageProcessor, DownloadedImage, ProcessedImage } from './processors/types'
-import { initCanvasProcessor, ensureCanvasLoaded } from './processors/canvas-processor'
+import { initCanvasProcessor, ensureCanvasLoaded, canvasAvailable } from './processors/canvas-processor'
 import {
   applyAntiGzip as applyAntiGzipHelper,
   downloadImage as downloadImageHelper,
@@ -82,6 +82,10 @@ export class Processor {
     targetFormat: 'jpeg' | 'webp' | 'png' = 'jpeg',
     quality = 90,
   ): Promise<{ buffer: Buffer; format: string }> {
+    // 缺 canvas 时不要中断整个下载：直接返回原图，扩展名沿用源文件
+    if (!canvasAvailable()) {
+      return { buffer, format: 'original' }
+    }
     return applyAntiGzipHelper(this.processor, buffer, this.config, identifier, targetFormat, quality)
   }
 

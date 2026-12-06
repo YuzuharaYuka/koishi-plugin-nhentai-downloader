@@ -10,6 +10,7 @@ import { NhentaiService } from './services/nhentai'
 import { MenuService } from './services/menu'
 import { BUFFER_WARN_SIZE, FORWARD_SUPPORTED_PLATFORMS, TAG_DISPLAY_LIMIT, type ValidSortOption } from './constants'
 import { CANCELLED } from './services/task'
+import { canvasAvailable } from './processors/canvas-processor'
 import { readFile, rm, stat } from 'fs/promises'
 import { pathToFileURL } from 'url'
 
@@ -28,6 +29,25 @@ export interface SearchOptions {
 
 function formatMegabytes(size: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
+}
+
+/**
+ * 等待当前用户的下一条消息。
+ * 群里其他人说话不会打断交互，消息本身照常向下传递；超时返回 undefined。
+ * 与 ehentai-downloader 的 promptAnswer 保持一致。
+ */
+async function promptAnswer(session: Session, timeoutMs: number): Promise<string | undefined> {
+  const ownerId = session.userId
+  while (true) {
+    const value: string | null | undefined = await session.prompt((incoming: Session) => {
+      if (ownerId && incoming.userId !== ownerId) return null
+      const text = (incoming.elements ?? []).join('').trim()
+      return text || null
+    }, { timeout: timeoutMs })
+    if (value === undefined) return undefined
+    if (value === null) continue
+    return String(value).trim()
+  }
 }
 
 async function reportSendFailure(session: Session, filename: string, error: unknown): Promise<void> {
@@ -291,7 +311,7 @@ async function handlePagination(
       totalResults
     ))
 
-    const reply = await session.prompt(config.promptTimeout * 1000)
+    const reply = await promptAnswer(session, config.promptTimeout * 1000)
     if (!reply) {
       await session.send('操作超时，已自动取消。')
       break
@@ -381,7 +401,7 @@ export async function handleRandomWithInteraction(
           await menuService.sendDetailMenu(session, gallery, coverBuffer, true)
           await session.send('[Y]下载 [F]换一个 [N]退出')
 
-          const reply = await session.prompt(config.promptTimeout * 1000)
+          const reply = await promptAnswer(session, config.promptTimeout * 1000)
           if (!reply) {
             await session.send('操作超时，已自动取消。')
             break
@@ -454,7 +474,7 @@ async function handleRandomWithTextMode(
     )
 
     await session.send('[Y]下载 [F]换一个 [N]退出')
-    const reply = await session.prompt(config.promptTimeout * 1000)
+    const reply = await promptAnswer(session, config.promptTimeout * 1000)
 
     if (!reply) {
       await session.send('操作超时，已自动取消。')
@@ -504,7 +524,7 @@ export async function handleIdSearchWithMenu(
   try {
     await menuService.sendDetailMenu(session, gallery, coverBuffer, false)
 
-    const reply = await session.prompt(config.promptTimeout * 1000)
+    const reply = await promptAnswer(session, config.promptTimeout * 1000)
     if (!reply) {
       await session.send('操作超时，已自动取消。')
     } else if (reply.toLowerCase() === 'y') {
@@ -556,7 +576,7 @@ export async function handleIdSearch(
 
   if (promptDownload) {
     await session.send(`是否下载 ID ${id} 的漫画? [Y/N]`)
-    const reply = await session.prompt(config.promptTimeout * 1000)
+    const reply = await promptAnswer(session, config.promptTimeout * 1000)
     if (!reply) {
       await session.send('操作超时，已自动取消。')
     } else if (reply.toLowerCase() === 'y') {
@@ -699,6 +719,7 @@ export async function handleDownloadCommand(
   retry?: { onlyIndexes: number[] },
 ): Promise<void> {
   let tempPdfPath: string | undefined, shouldCleanupPdf = false
+  let sendFailed = false
 
   const outputType: 'pdf' | 'zip' | 'img' = options.pdf
     ? 'pdf'
@@ -712,6 +733,11 @@ export async function handleDownloadCommand(
   const password = options.noPassword
     ? undefined
     : options.key || config.defaultPassword
+
+  if (outputType === 'pdf' && !canvasAvailable()) {
+    await session.send('生成 PDF 需要 @napi-rs/canvas，但当前加载失败。请在 Koishi 项目目录执行 yarn install 后重启；也可以先用 -z 输出 ZIP。')
+    return
+  }
 
   const key = taskKey(session)
   const task = nhentaiService.tasks.start(key, id, outputType, 0)
@@ -765,6 +791,7 @@ export async function handleDownloadCommand(
             await session.send(h.file(pathToFileURL(tempPdfPath).href, { title: result.filename }))
           }
         } catch (error) {
+          sendFailed = true
           await reportSendFailure(session, result.filename, error)
         }
         break
@@ -779,6 +806,7 @@ export async function handleDownloadCommand(
           try {
             await session.send(h.file(result.buffer, 'application/zip', { title: result.filename }))
           } catch (error) {
+            sendFailed = true
             await reportSendFailure(session, result.filename, error)
           }
           break
@@ -792,6 +820,7 @@ export async function handleDownloadCommand(
         try {
           await session.send(h.file(pathToFileURL(tempZipPath).href, { title: result.filename }))
         } catch (error) {
+          sendFailed = true
           await reportSendFailure(session, result.filename, error)
         } finally {
           // 无论发送成功与否都清理，避免失败时残留大文件
@@ -836,7 +865,7 @@ export async function handleDownloadCommand(
         }
         break
     }
-    await session.send(successMessage)
+    if (!sendFailed) await session.send(successMessage)
   } finally {
     nhentaiService.tasks.finish(task.key, task)
     if (tempPdfPath && shouldCleanupPdf) {

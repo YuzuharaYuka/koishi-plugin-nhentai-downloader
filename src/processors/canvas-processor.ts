@@ -1,9 +1,63 @@
 /**
  * 基于 @napi-rs/canvas 的图片处理模块
  * 提供格式转换与反和谐水印两项能力
+ *
+ * 这里不能用顶层 `import ... from '@napi-rs/canvas'`：
+ * 该包是原生模块，安装失败/文件被占用时会在模块加载阶段直接抛错，
+ * `apply` 里的 try/catch 根本执行不到，插件会整个加载失败。
+ * 改成运行时 require，缺依赖时菜单退回文字、PDF/ZIP 给出明确提示。
  */
-import { createCanvas, Image, Canvas, SKRSContext2D, GlobalFonts } from '@napi-rs/canvas'
+import type { Canvas, Image, SKRSContext2D } from '@napi-rs/canvas'
 import { logger } from '../utils'
+
+type CanvasModule = typeof import('@napi-rs/canvas')
+type GlobalFontsType = CanvasModule['GlobalFonts']
+
+const INSTALL_HINT = 'PDF 与图片菜单需要 @napi-rs/canvas，请在 Koishi 项目目录执行 yarn install 后重启'
+
+let canvasModule: CanvasModule | null | undefined
+
+/** 取 canvas 模块，加载失败返回 undefined（只尝试一次） */
+export function loadCanvas(): CanvasModule | undefined {
+  if (canvasModule !== undefined) return canvasModule ?? undefined
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    canvasModule = require('@napi-rs/canvas') as CanvasModule
+  } catch {
+    canvasModule = null
+  }
+  return canvasModule ?? undefined
+}
+
+/** 依赖是否可用，用于决定走图片菜单还是文字菜单 */
+export function canvasAvailable(): boolean {
+  return Boolean(loadCanvas())
+}
+
+/** 取 canvas 模块，缺失时抛出可读的错误 */
+export function requireCanvas(): CanvasModule {
+  const module = loadCanvas()
+  if (!module) throw new Error(INSTALL_HINT)
+  return module
+}
+
+/** 懒加载入口：调用方可以继续按原来的方式使用 createCanvas */
+export function createCanvas(width: number, height: number): Canvas {
+  return requireCanvas().createCanvas(width, height) as Canvas
+}
+
+/** 懒加载入口：替代 `new Image()` */
+export function createImage(): Image {
+  const { Image: ImageClass } = requireCanvas()
+  return new ImageClass() as Image
+}
+
+/** 懒加载入口：替代顶层 GlobalFonts */
+export function getGlobalFonts(): GlobalFontsType {
+  return requireCanvas().GlobalFonts
+}
+
+export type { Canvas, Image, SKRSContext2D }
 
 // 数字字形常量 (5x7 像素位图，用于水印)
 const GLYPH_WIDTH = 5
@@ -80,7 +134,7 @@ class CanvasImageProcessor {
    */
   async applyAntiCensorship(buffer: Uint8Array, format: string = 'webp', quality: number = 90): Promise<Uint8Array> {
     try {
-      const img = new Image()
+      const img = createImage()
       img.src = Buffer.from(buffer)
       await new Promise<void>((resolve, reject) => {
         img.onload = () => resolve()
@@ -193,7 +247,7 @@ class CanvasImageProcessor {
 
   /** 解码图片，失败时抛出带上下文的错误 */
   private async loadImage(buffer: Uint8Array): Promise<Image> {
-    const img = new Image()
+    const img = createImage()
     img.src = Buffer.from(buffer)
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve()
@@ -208,10 +262,14 @@ class CanvasImageProcessor {
 let processorInstance: CanvasImageProcessor | null = null
 
 /**
- * 初始化图片处理器
- * @note @napi-rs/canvas 无需显式初始化，此函数保留用于兼容原 API
+ * 初始化图片处理器。
+ * 缺 canvas 时不抛错，让插件继续启动；具体功能在调用时再给出可读提示。
  */
 export async function initCanvasProcessor(): Promise<void> {
+  if (!loadCanvas()) {
+    logger.warn(INSTALL_HINT)
+    return
+  }
   if (!processorInstance) {
     processorInstance = new CanvasImageProcessor()
     logger.debug('Canvas 图片处理器初始化成功')
@@ -228,4 +286,4 @@ export function ensureCanvasLoaded(): CanvasImageProcessor {
   return processorInstance
 }
 
-export { CanvasImageProcessor, createCanvas, Image, GlobalFonts }
+export { CanvasImageProcessor }
