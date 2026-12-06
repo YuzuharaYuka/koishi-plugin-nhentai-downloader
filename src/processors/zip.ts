@@ -1,4 +1,6 @@
 // ZIP 生成模块，负责创建和加密 ZIP 压缩文件
+import { createWriteStream } from 'fs'
+import { stat } from 'fs/promises'
 import { PassThrough } from 'stream'
 import type { DownloadedImage } from './types'
 import { GC_TRIGGER_INTERVAL, ZIP_COMPRESSION_LEVEL } from '../constants'
@@ -114,4 +116,80 @@ export async function createZip(
   })()
 
   return archivePromise
+}
+
+/**
+ * 流式生成 ZIP 到文件，避免在内存里 Buffer.concat 整个压缩包。
+ * 返回文件字节数。
+ */
+export async function createZipFile(
+  imageStream: AsyncIterable<DownloadedImage>,
+  outPath: string,
+  password: string | undefined,
+  folderName?: string,
+): Promise<number> {
+  if (password !== undefined && typeof password !== 'string') {
+    throw new TypeError(`无效的密码类型: ${typeof password}`)
+  }
+
+  const archiver = await ensureArchiverInitialized()
+  const format = password ? 'zip-encrypted' : 'zip'
+  const archiveOptions: any = { zlib: { level: ZIP_COMPRESSION_LEVEL } }
+  if (password) {
+    archiveOptions.encryptionMethod = 'aes256'
+    archiveOptions.password = password
+  }
+
+  const zip = archiver(format, archiveOptions)
+  const output = createWriteStream(outPath)
+  const finished = new Promise<void>((resolve, reject) => {
+    output.on('close', resolve)
+    output.on('error', reject)
+    zip.on('error', reject)
+  })
+  zip.pipe(output)
+
+  try {
+    let nextPageNum = 0
+    let skippedCount = 0
+    const pageBuffer = new Map<number, { buffer: Buffer; extension: string }>()
+
+    for await (const image of imageStream) {
+      const { index, buffer, extension } = image
+      if (!Buffer.isBuffer(buffer)) {
+        logger.warn(`[ZIP] 第 ${index + 1} 张图片类型无效 (${typeof buffer})，已跳过`)
+        skippedCount++
+        continue
+      }
+      if (buffer.length === 0) {
+        logger.warn(`[ZIP] 第 ${index + 1} 张图片为空 (0 bytes)，已跳过`)
+        skippedCount++
+        continue
+      }
+
+      pageBuffer.set(index, { buffer, extension })
+      while (pageBuffer.has(nextPageNum)) {
+        const { buffer: img, extension: ext } = pageBuffer.get(nextPageNum)!
+        pageBuffer.delete(nextPageNum)
+        const pageNum = (nextPageNum + 1).toString().padStart(3, '0')
+        const fileName = folderName ? `${folderName}/${pageNum}.${ext}` : `${pageNum}.${ext}`
+        zip.append(img, { name: fileName })
+        nextPageNum++
+        if (nextPageNum % GC_TRIGGER_INTERVAL === 0 && global.gc) global.gc()
+      }
+    }
+
+    if (skippedCount > 0) {
+      logger.warn(`[ZIP] 总共跳过 ${skippedCount} 张无效图片`)
+    }
+
+    await zip.finalize()
+    await finished
+    return (await stat(outPath)).size
+  } catch (error) {
+    zip.destroy()
+    output.destroy()
+    await finished.catch(() => undefined)
+    throw error
+  }
 }

@@ -243,7 +243,7 @@ export async function downloadImage(
   options: DownloadImageOptions,
 ): Promise<DownloadedImage | { index: number; error: Error }> {
   const { http, url, index, galleryId, config, imageCache = null, mediaId, fallbackHosts, onHostResult } = options
-  const attempts = Math.max(1, options.retries ?? config.downloadRetries)
+  const attempts = Math.max(1, (options.retries ?? config.downloadRetries) + 1)
   const debugLog = config.debug
 
   // 类型守卫：验证并标准化 galleryId（支持数字自动转换为字符串）

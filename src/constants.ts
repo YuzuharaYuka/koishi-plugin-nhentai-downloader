@@ -145,6 +145,9 @@ export const FORWARD_SUPPORTED_PLATFORMS = ['qq', 'onebot']
  * 越界会直接断连而不是返回错误。
  */
 export const BUFFER_WARN_SIZE = 32 * 1024 * 1024
+
+/** 单张图片体积上限：整页 arraybuffer 下载，防止异常响应把进程内存打爆 */
+export const MAX_IMAGE_BYTES = 128 * 1024 * 1024
 export const TAG_DISPLAY_LIMIT = 8
 
 // ─── 默认值 ──────────────────────────────────────────────────
@@ -155,7 +158,7 @@ export const DEFAULT_IMAGE_SEND_DELAY = 1
 export const DEFAULT_COMPRESSION_QUALITY = 85
 export const DEFAULT_COMPRESSION_THRESHOLD_KB = 500
 /** PDF 内页最长边上限，0 为不限制。实测 1600 可让体积降约 22% 且不增加耗时 */
-export const DEFAULT_COMPRESSION_MAX_EDGE = 0
+export const DEFAULT_COMPRESSION_MAX_EDGE = 3000
 /** 逐张发送的图片质量。实测 90 → 82 体积降约 26%，观感无明显差别 */
 export const IMAGE_SEND_QUALITY = 82
 /** 菜单图片质量：q92 与 q95 观感几乎无差别，体积约小 15% */
@@ -164,15 +167,16 @@ export const MENU_JPEG_QUALITY = 92
 export const MENU_BACKGROUND_COLOR = '#141414'
 /** ZIP 压缩级别：0 为存储模式（图片已是压缩格式，deflate 无收益） */
 export const ZIP_COMPRESSION_LEVEL = 0
-export const DEFAULT_DOWNLOAD_CONCURRENCY = 10
-export const DEFAULT_DOWNLOAD_TIMEOUT = 30
-export const DEFAULT_DOWNLOAD_RETRIES = 3
+export const DEFAULT_DOWNLOAD_CONCURRENCY = 6
+export const DEFAULT_DOWNLOAD_TIMEOUT = 60
+export const DEFAULT_DOWNLOAD_RETRIES = 2
 export const DEFAULT_RETRY_DELAY_SECONDS = 2
 export const DEFAULT_API_CACHE_TTL_MINUTES = 10
 export const DEFAULT_IMAGE_CACHE_TTL_HOURS = 24
-export const DEFAULT_IMAGE_CACHE_MAX_MB = 1024
-export const DEFAULT_PDF_CACHE_TTL_HOURS = 72
-export const DEFAULT_PDF_CACHE_MAX_MB = 2048
+export const DEFAULT_IMAGE_CACHE_MAX_MB = 256
+export const DEFAULT_PDF_CACHE_TTL_HOURS = 24
+export const DEFAULT_PDF_CACHE_MAX_MB = 256
+export const DEFAULT_MAX_PAGES = 300
 
 // ─── 性能常数 ────────────────────────────────────────────────
 export const GC_TRIGGER_INTERVAL = 100

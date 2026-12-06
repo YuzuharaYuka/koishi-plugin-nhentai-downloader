@@ -15,7 +15,7 @@ import { pipeline } from 'stream/promises'
 import type {} from '@koishijs/plugin-http'
 import type { Config } from '../config'
 import { logger } from '../utils'
-import { API_ORIGIN, ARCHIVE_STALL_TIMEOUT_MS, USER_AGENT } from '../constants'
+import { API_ORIGIN, ARCHIVE_STALL_TIMEOUT_MS, MAX_IMAGE_BYTES, USER_AGENT } from '../constants'
 
 export interface StreamDownloadOptions {
   timeoutMs: number
@@ -70,7 +70,15 @@ export class HttpManager {
     if (!contentType.startsWith('image/')) {
       throw new Error(`返回的不是图片 (Content-Type: ${contentType || 'N/A'})`)
     }
-    return Buffer.from(response.data)
+    const contentLength = Number(response.headers.get('content-length') ?? '') || 0
+    if (contentLength > MAX_IMAGE_BYTES) {
+      throw new Error(`图片体积超过上限 (${Math.round(contentLength / 1024 / 1024)}MB)`)
+    }
+    const buffer = Buffer.from(response.data)
+    if (buffer.length > MAX_IMAGE_BYTES) {
+      throw new Error('图片体积超过上限')
+    }
+    return buffer
   }
 
   /**

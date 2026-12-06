@@ -47,8 +47,8 @@ export interface DownloadedImage {
 
 export type DownloadOutput =
   | { type: 'pdf'; path: string; filename: string; isTemporary: boolean }
-  | { type: 'zip'; buffer: Buffer; filename: string }
-  | { type: 'images'; images: DownloadedImage[]; filename: string; failedIndexes: number[] }
+  | { type: 'zip'; buffer?: Buffer; path?: string; filename: string; isTemporary?: boolean }
+  | { type: 'images'; images: DownloadedImage[]; filename: string; failedIndexes: number[]; tempDir?: string }
 
 interface CdnServers {
   image: string[]

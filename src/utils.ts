@@ -22,6 +22,22 @@ export function getErrorMessage(error: unknown): string {
   }
 }
 
+/** 单行化文本，压掉换行与多余空白 */
+export function singleLine(text: string | undefined): string {
+  return (text ?? '').replace(/\s+/g, ' ').trim()
+}
+
+/** 生成安全文件名：去掉路径分隔符/Windows 保留字符/控制字符，并限制长度 */
+export function sanitizeFilename(name: string, fallback = 'gallery'): string {
+  const cleaned = singleLine(name)
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+    .replace(/^\.+/, '')
+    .replace(/\.+$/, '')
+    .trim()
+  const result = cleaned || fallback
+  return result.length > 120 ? result.slice(0, 120) : result
+}
+
 /** 按配置放开调试日志，与 ehentai-downloader 保持一致 */
 export function setLoggerLevel(debug: boolean): void {
   logger.level = debug ? Logger.DEBUG : Logger.INFO

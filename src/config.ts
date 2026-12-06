@@ -12,6 +12,7 @@ import {
   DEFAULT_IMAGE_CACHE_MAX_MB,
   DEFAULT_IMAGE_CACHE_TTL_HOURS,
   DEFAULT_IMAGE_SEND_DELAY,
+  DEFAULT_MAX_PAGES,
   DEFAULT_PDF_CACHE_MAX_MB,
   DEFAULT_PDF_CACHE_TTL_HOURS,
   DEFAULT_PROMPT_TIMEOUT,
@@ -62,6 +63,8 @@ export interface Config {
   downloadTimeout: number
   downloadRetries: number
   downloadRetryDelay: number
+  /** 单次下载的最大页数，0 表示不限制 */
+  maxPages: number
   enableSmartRetry: boolean
 
   /** auto：配置了 API Key 时优先官方直链；official：总是优先；cdn：只逐页下载 */
@@ -137,7 +140,7 @@ export const Config: Schema<Config> = Schema.intersect([
       showTags: Schema.boolean().description('显示标签').default(true),
       showLink: Schema.boolean().description('显示链接').default(true),
       showThumbnails: Schema.boolean().description('显示缩略图').default(true),
-      useForward: Schema.boolean().description('使用合并转发').default(true),
+      useForward: Schema.boolean().description('使用合并转发').default(false),
     }).description('文本列表'),
   }).description('搜索'),
 
@@ -150,21 +153,25 @@ export const Config: Schema<Config> = Schema.intersect([
       .description('取图方式，官方直链需要 API Key，失败自动回退 CDN')
       .default('auto'),
     downloadConcurrency: Schema.number()
-      .min(1).max(25).step(1)
+      .min(1).max(10).step(1)
       .description('逐页下载并发数')
       .default(DEFAULT_DOWNLOAD_CONCURRENCY),
     downloadTimeout: Schema.number()
-      .min(5).max(300).step(1)
+      .min(10).max(600).step(1)
       .description('单张图片超时（秒）')
       .default(DEFAULT_DOWNLOAD_TIMEOUT),
     downloadRetries: Schema.number()
       .min(0).max(5).step(1)
-      .description('单张图片尝试次数，含首次')
+      .description('单张图片失败重试次数（0 表示只尝试一次）')
       .default(DEFAULT_DOWNLOAD_RETRIES),
     downloadRetryDelay: Schema.number()
       .min(0).max(60).step(1)
       .description('重试间隔（秒）')
       .default(DEFAULT_RETRY_DELAY_SECONDS),
+    maxPages: Schema.number()
+      .min(0).max(5000).step(10)
+      .description('单次下载的最大页数，0 表示不限制')
+      .default(DEFAULT_MAX_PAGES),
     officialArchiveTimeout: Schema.number()
       .min(30).max(3600).step(30)
       .description('官方压缩包超时（秒）')
@@ -180,15 +187,15 @@ export const Config: Schema<Config> = Schema.intersect([
         .description('JPEG 内页也重新编码，关闭后只转码 PDF 不支持的 webp / png')
         .default(true),
       quality: Schema.number()
-        .min(1).max(100).step(1).role('slider')
+        .min(60).max(100).step(1).role('slider')
         .description('JPEG 质量')
         .default(DEFAULT_COMPRESSION_QUALITY),
       threshold: Schema.number()
-        .min(0).max(10240)
+        .min(0).max(5000)
         .description('小于该体积的 JPEG 直接嵌入（KB），0 表示全部重编码')
         .default(DEFAULT_COMPRESSION_THRESHOLD_KB),
       maxEdge: Schema.number()
-        .min(0).max(4096).step(1)
+        .min(0).max(8000).step(1)
         .description('内页最长边（像素），0 为不缩放')
         .default(DEFAULT_COMPRESSION_MAX_EDGE),
     }).description('PDF 内页压缩'),
@@ -219,7 +226,7 @@ export const Config: Schema<Config> = Schema.intersect([
       .description('图片发送间隔（秒）')
       .default(DEFAULT_IMAGE_SEND_DELAY),
     promptTimeout: Schema.number()
-      .min(5).max(600).step(1)
+      .min(5).max(300).step(1)
       .description('等待回复超时（秒）')
       .default(DEFAULT_PROMPT_TIMEOUT),
     prependIdToFile: Schema.boolean()
@@ -286,15 +293,18 @@ export function normalizeConfig(config: Config): Config {
 
   return {
     ...config,
+    apiKey: config.apiKey?.trim() || '',
+    defaultPassword: config.defaultPassword?.trim() || '',
     defaultOutput: ['pdf', 'zip', 'img'].includes(config.defaultOutput) ? config.defaultOutput : 'pdf',
     fileSendMethod: config.fileSendMethod === 'buffer' ? 'buffer' : 'file',
     searchMode: config.searchMode === 'text' ? 'text' : 'menu',
     imageSendDelay: clamp(config.imageSendDelay, 0, 10, DEFAULT_IMAGE_SEND_DELAY),
-    promptTimeout: clamp(config.promptTimeout, 5, 600, DEFAULT_PROMPT_TIMEOUT),
-    downloadConcurrency: clamp(config.downloadConcurrency, 1, 25, DEFAULT_DOWNLOAD_CONCURRENCY),
-    downloadTimeout: clamp(config.downloadTimeout, 5, 300, DEFAULT_DOWNLOAD_TIMEOUT),
+    promptTimeout: clamp(config.promptTimeout, 5, 300, DEFAULT_PROMPT_TIMEOUT),
+    downloadConcurrency: clamp(config.downloadConcurrency, 1, 10, DEFAULT_DOWNLOAD_CONCURRENCY),
+    downloadTimeout: clamp(config.downloadTimeout, 10, 600, DEFAULT_DOWNLOAD_TIMEOUT),
     downloadRetries: clamp(config.downloadRetries, 0, 5, DEFAULT_DOWNLOAD_RETRIES),
     downloadRetryDelay: clamp(config.downloadRetryDelay, 0, 60, DEFAULT_RETRY_DELAY_SECONDS),
+    maxPages: clamp(config.maxPages, 0, 5000, DEFAULT_MAX_PAGES),
     officialArchiveTimeout: clamp(
       config.officialArchiveTimeout,
       30,
@@ -304,14 +314,14 @@ export function normalizeConfig(config: Config): Config {
     downloadPath: config.downloadPath?.trim() || DEFAULT_DOWNLOAD_PATH,
     imageCompression: {
       ...config.imageCompression,
-      quality: clamp(config.imageCompression?.quality, 1, 100, DEFAULT_COMPRESSION_QUALITY),
+      quality: clamp(config.imageCompression?.quality, 60, 100, DEFAULT_COMPRESSION_QUALITY),
       threshold: clamp(
         config.imageCompression?.threshold,
         0,
-        10240,
+        5000,
         DEFAULT_COMPRESSION_THRESHOLD_KB,
       ),
-      maxEdge: clamp(config.imageCompression?.maxEdge, 0, 4096, DEFAULT_COMPRESSION_MAX_EDGE),
+      maxEdge: clamp(config.imageCompression?.maxEdge, 0, 8000, DEFAULT_COMPRESSION_MAX_EDGE),
     },
     cache: {
       ...config.cache,

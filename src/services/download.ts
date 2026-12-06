@@ -5,9 +5,9 @@
  * 两条路都产出同一套 DownloadedImage 流，再交给 PDF / ZIP / 逐张图片输出。
  */
 import * as path from 'path'
-import { mkdir, rm } from 'fs/promises'
+import { mkdir, rm, writeFile } from 'fs/promises'
 import type { Config } from '../config'
-import { logger, getErrorMessage } from '../utils'
+import { logger, getErrorMessage, sanitizeFilename } from '../utils'
 import { DEFAULT_IMAGE_CDN, DEFAULT_THUMB_CDN, IMAGE_SEND_QUALITY, PROGRESS_UPDATE_INTERVAL_MS } from '../constants'
 import { Processor, DownloadedImage } from '../processor'
 import type { Gallery } from '../types'
@@ -95,7 +95,7 @@ function createArchiveProgressUpdate(
     const size = total ? `${mb} / ${(total / 1024 / 1024).toFixed(1)} MB` : `${mb} MB`
     const status = `画廊 ${galleryId}: 已下载 ${size}（共 ${pageCount} 页）`
     logger.info(status)
-    if (onProgress) void onProgress(status)
+    if (onProgress) void onProgress(status).catch(() => undefined)
   }
 }
 
@@ -175,6 +175,7 @@ export class StreamProcessor {
     onProgress?: (processed: number, total: number) => Promise<void>,
     task?: DownloadTask,
     failedIndexesOut?: number[],
+    tempDir?: string,
   ): AsyncGenerator<DownloadedImage> {
     const failedIndexes: number[] = []
     const imageQueue = [...imageUrls]
@@ -203,7 +204,19 @@ export class StreamProcessor {
           if (onProgress) await onProgress(processedCount, imageUrls.length)
 
           if ('buffer' in result) {
-            downloadedImages.set(result.index, await this.processDownloadedImage(result, galleryId))
+            const processed = await this.processDownloadedImage(result, galleryId)
+            if (tempDir) {
+              // 逐张模式落盘，避免把整本图片都留在内存里；path 由发送阶段读取
+              const file = path.join(tempDir, `${String(result.index + 1).padStart(3, '0')}.${processed.extension}`)
+              await writeFile(file, processed.buffer)
+              downloadedImages.set(result.index, {
+                ...processed,
+                path: file,
+                buffer: Buffer.alloc(0),
+              })
+            } else {
+              downloadedImages.set(result.index, processed)
+            }
           } else {
             failedIndexes.push(item.index)
           }
@@ -391,6 +404,10 @@ export class DownloadManager {
       ? new Set(options.onlyIndexes.filter((index) => index >= 0 && index < pageCount))
       : null
 
+    if (!only && this.config.maxPages > 0 && pageCount > this.config.maxPages) {
+      return { error: `画廊 ${galleryId} 共 ${pageCount} 页，超过单次下载上限 ${this.config.maxPages} 页。` }
+    }
+
     logger.info(
       `画廊 ${galleryId}: 共 ${pageCount} 页，输出 ${outputType.toUpperCase()}` +
         (only ? `，仅重试 ${only.size} 页` : ''),
@@ -424,6 +441,12 @@ export class DownloadManager {
         // 失败页用本次下载自己的数组收集：同一会话可以同时下载多本，
         // 不能再用共享字段，否则后完成的下载会读到别人的失败页。
         const failedIndexes: number[] = []
+        const tempDir = path.resolve(
+          this.processor.getBaseDir(),
+          this.config.downloadPath,
+          `temp_img_${galleryId}_${Date.now()}`,
+        )
+        await mkdir(tempDir, { recursive: true })
         const stream = this.streamProcessor.createImageStream(
           galleryId,
           gallery.media_id,
@@ -431,6 +454,7 @@ export class DownloadManager {
           async (processed, total) => throttled(0, processed, total),
           task,
           failedIndexes,
+          tempDir,
         )
         return this.downloadAsImages(
           stream,
@@ -438,6 +462,7 @@ export class DownloadManager {
           imageUrls.length,
           () => failedIndexes,
           task,
+          tempDir,
         )
       }
 
@@ -450,7 +475,7 @@ export class DownloadManager {
       )
       return outputType === 'pdf'
         ? this.downloadAsPdf(stream, galleryId, filename, password, onProgress, task)
-        : this.downloadAsZip(stream, filename, password, task)
+        : this.downloadAsZip(stream, galleryId, filename, password, task)
     } catch (error) {
       if (error instanceof TaskCancelledError || task?.cancelled) {
         logger.info(`画廊 ${galleryId}: 下载已取消`)
@@ -582,7 +607,7 @@ export class DownloadManager {
     }
     return outputType === 'pdf'
       ? this.downloadAsPdf(stream, String(gallery.id), filename, password, onProgress, task)
-      : this.downloadAsZip(stream, filename, password, task)
+      : this.downloadAsZip(stream, String(gallery.id), filename, password, task)
   }
 
   private generateFilename(gallery: Gallery, id: string): string {
@@ -598,11 +623,11 @@ export class DownloadManager {
       title = gallery.title?.pretty || gallery.title?.japanese || gallery.title?.english || 'untitled'
     }
 
-    // 清理文件名中的非法字符
-    let filename = title.replace(/[\\/:\*\?"<>\|]/g, '_')
+    // 清理文件名中的非法字符，并限制长度，避免 Windows 路径/发送文件名异常
+    let filename = sanitizeFilename(title, 'untitled')
 
     if (this.config.prependIdToFile) {
-      filename = `[${id}] ${filename}`
+      filename = sanitizeFilename(`[${id}] ${filename}`, `[${id}]`)
     }
 
     return filename
@@ -614,6 +639,7 @@ export class DownloadManager {
     totalPages: number,
     failures: () => number[],
     task?: DownloadTask,
+    tempDir?: string,
   ): Promise<DownloadOutput | { error: string }> {
     const images: DownloadedImage[] = []
 
@@ -635,6 +661,7 @@ export class DownloadManager {
       )
 
       if (images.length === 0) {
+        if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined)
         return { error: '所有图片下载失败。' }
       }
 
@@ -643,8 +670,10 @@ export class DownloadManager {
         images,
         filename,
         failedIndexes,
+        tempDir,
       }
     } catch (error: any) {
+      if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined)
       if (error instanceof TaskCancelledError || task?.cancelled) throw new TaskCancelledError()
       return handleDownloadError(error, '下载图片')
     }
@@ -714,23 +743,32 @@ export class DownloadManager {
 
   private async downloadAsZip(
     stream: AsyncIterable<DownloadedImage>,
+    galleryId: string,
     filename: string,
     password: string | undefined,
     task?: DownloadTask,
   ): Promise<DownloadOutput | { error: string }> {
+    const outPath = path.resolve(
+      this.processor.getBaseDir(),
+      this.config.downloadPath,
+      `temp_${galleryId}_${Date.now()}.zip`,
+    )
     try {
-      const zipBuffer = await this.processor.createZip(stream, password, filename)
-
-      if (!zipBuffer) {
+      await mkdir(path.dirname(outPath), { recursive: true })
+      const size = await this.processor.createZipFile(stream, outPath, password, filename)
+      if (!size) {
+        await rm(outPath, { force: true }).catch(() => undefined)
         return { error: 'ZIP 生成失败。' }
       }
 
       return {
         type: 'zip',
-        buffer: zipBuffer,
+        path: outPath,
         filename: `${filename}.zip`,
+        isTemporary: true,
       }
     } catch (error: any) {
+      await rm(outPath, { force: true }).catch(() => undefined)
       if (error instanceof TaskCancelledError || task?.cancelled) throw new TaskCancelledError()
       return handleDownloadError(error, '生成 ZIP')
     }

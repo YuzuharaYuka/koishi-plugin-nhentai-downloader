@@ -13,7 +13,7 @@ import {
   applyAntiGzip as applyAntiGzipHelper,
   downloadImage as downloadImageHelper,
 } from './processors/images'
-import { createZip as createZipHelper } from './processors/zip'
+import { createZip as createZipHelper, createZipFile as createZipFileHelper } from './processors/zip'
 import { createPdf as createPdfHelper } from './processors/pdf'
 
 export { CanvasImageProcessor, DownloadedImage, ProcessedImage }
@@ -109,6 +109,15 @@ export class Processor {
 
   async createZip(imageStream: AsyncIterable<DownloadedImage>, password?: string, folderName?: string): Promise<Buffer> {
     return createZipHelper(imageStream, password, folderName)
+  }
+
+  async createZipFile(
+    imageStream: AsyncIterable<DownloadedImage>,
+    outPath: string,
+    password?: string,
+    folderName?: string,
+  ): Promise<number> {
+    return createZipFileHelper(imageStream, outPath, password, folderName)
   }
 
   async createPdf(

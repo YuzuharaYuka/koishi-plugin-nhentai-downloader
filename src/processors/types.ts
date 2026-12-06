@@ -22,6 +22,8 @@ export interface DownloadedImage {
   index: number
   // 图片的原始二进制数据
   buffer: Buffer
+  // 落盘后的路径（逐张发送模式使用；存在时 buffer 可能为空）
+  path?: string
   // 图片的原始文件扩展名（如 'jpg', 'png'）
   extension: string
   // 下载过程中发生的错误（可选）

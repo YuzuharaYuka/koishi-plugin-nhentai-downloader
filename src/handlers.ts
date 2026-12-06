@@ -808,6 +808,8 @@ export async function handleDownloadCommand(
   retry?: { onlyIndexes: number[] },
 ): Promise<void> {
   let tempPdfPath: string | undefined, shouldCleanupPdf = false
+  let tempZipPath: string | undefined
+  let tempImageDir: string | undefined
   let sendFailed = false
 
   const outputType: 'pdf' | 'zip' | 'img' = options.pdf
@@ -859,6 +861,7 @@ export async function handleDownloadCommand(
 
     // 逐张模式记录失败页，便于 nh.retry 只补下这几页
     if (result.type === 'images') {
+      tempImageDir = result.tempDir
       nhentaiService.tasks.setFailed(key, id, result.failedIndexes)
     }
 
@@ -894,35 +897,34 @@ export async function handleDownloadCommand(
       }
 
       case 'zip': {
-        const zipSize = result.buffer.length
+        const zipPath = result.path
+        tempZipPath = zipPath
+        const zipSize = result.buffer?.length ?? (zipPath ? await stat(zipPath).then((s) => s.size).catch(() => 0) : 0)
         if (config.fileSendMethod === 'buffer' && zipSize > BUFFER_WARN_SIZE) {
           logger.warn(`ZIP ${formatMegabytes(zipSize)} 超过 ${formatMegabytes(BUFFER_WARN_SIZE)}，部分协议端可能因单帧上限断连`)
         }
-        if (config.fileSendMethod === 'buffer') {
-          try {
-            await session.send(h.file(result.buffer, 'application/zip', { title: result.filename }))
-          } catch (error) {
-            sendFailed = true
-            await reportSendFailure(session, result.filename, error)
-          }
-          break
-        }
-        const { writeFile, mkdir, rm: rmFile } = await import('fs/promises')
-        const { join, resolve, dirname } = await import('path')
-        const downloadDir = baseDir ? resolve(baseDir, config.downloadPath) : config.downloadPath
-        const tempZipPath = join(downloadDir, `temp_${id}_${Date.now()}.zip`)
-        await mkdir(dirname(tempZipPath), { recursive: true })
-        await writeFile(tempZipPath, result.buffer)
         try {
-          await session.send(h.file(pathToFileURL(tempZipPath).href, { title: result.filename }))
+          if (config.fileSendMethod === 'buffer') {
+            const buffer = result.buffer ?? (zipPath ? await readFile(zipPath) : undefined)
+            if (!buffer) throw new Error('ZIP 文件不存在')
+            await session.send(h.file(buffer, 'application/zip', { title: result.filename }))
+          } else if (zipPath) {
+            await session.send(h.file(pathToFileURL(zipPath).href, { title: result.filename }))
+          } else if (result.buffer) {
+            // 兼容仍然返回 buffer 的调用方
+            const fs = await import('fs/promises')
+            const path = await import('path')
+            const downloadDir = baseDir ? path.resolve(baseDir, config.downloadPath) : config.downloadPath
+            tempZipPath = path.join(downloadDir, `temp_${id}_${Date.now()}.zip`)
+            await fs.mkdir(path.dirname(tempZipPath), { recursive: true })
+            await fs.writeFile(tempZipPath, result.buffer)
+            await session.send(h.file(pathToFileURL(tempZipPath).href, { title: result.filename }))
+          } else {
+            throw new Error('ZIP 文件不存在')
+          }
         } catch (error) {
           sendFailed = true
           await reportSendFailure(session, result.filename, error)
-        } finally {
-          // 无论发送成功与否都清理，避免失败时残留大文件
-          await rmFile(tempZipPath, { force: true }).catch((e) => {
-            if (config.debug) logger.warn('删除临时 ZIP 文件失败: %o', e)
-          })
         }
         break
       }
@@ -930,10 +932,19 @@ export async function handleDownloadCommand(
       case 'images':
         const useForward = config.useForwardForDownload && FORWARD_SUPPORTED_PLATFORMS.includes(session.platform), imageElements = result.images
 
+        const readImage = async (item: (typeof imageElements)[number]): Promise<Buffer | undefined> => {
+          if (item.buffer?.length) return item.buffer
+          if (!item.path) return undefined
+          return readFile(item.path).catch(() => undefined)
+        }
+
         if (useForward) {
-          const imageMessages = imageElements
-            .filter((item) => !!item.buffer)
-            .map((item) => h('message', {}, [h.image(bufferToDataURI(item.buffer as Buffer, `image/${item.extension}`))]))
+          const imageMessages: ReturnType<typeof h>[] = []
+          for (const item of imageElements) {
+            const buffer = await readImage(item)
+            if (!buffer) continue
+            imageMessages.push(h('message', {}, [h.image(bufferToDataURI(buffer, `image/${item.extension}`))]))
+          }
           // 一次转发塞几十张图容易超过平台限制，分批发送
           const batchSize = 20
           for (let i = 0; i < imageMessages.length; i += batchSize) {
@@ -943,11 +954,12 @@ export async function handleDownloadCommand(
           }
         } else {
           for (let i = 0; i < imageElements.length; i++) {
-            const { index, buffer, extension } = imageElements[i]
+            const { index, extension } = imageElements[i]
+            const buffer = await readImage(imageElements[i])
             if (!buffer) continue
             await session.send(
               `正在发送图片: ${index + 1} / ${result.images.length + result.failedIndexes.length}` +
-                h.image(bufferToDataURI(buffer as Buffer, `image/${extension}`)),
+                h.image(bufferToDataURI(buffer, `image/${extension}`)),
             )
             await sleep(config.imageSendDelay * 1000)
           }
@@ -964,6 +976,12 @@ export async function handleDownloadCommand(
     if (!sendFailed) await session.send(successMessage)
   } finally {
     nhentaiService.tasks.finish(task.key, task)
+    if (tempImageDir) {
+      await rm(tempImageDir, { recursive: true, force: true }).catch(() => undefined)
+    }
+    if (tempZipPath) {
+      await rm(tempZipPath, { force: true }).catch(() => undefined)
+    }
     if (tempPdfPath && shouldCleanupPdf) {
       try {
         await rm(tempPdfPath, { force: true })
