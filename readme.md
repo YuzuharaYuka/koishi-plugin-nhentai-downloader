@@ -41,7 +41,7 @@ npm i koishi-plugin-nhentai-downloader
 | 基础 | `defaultPassword` | 空 | PDF / ZIP 的默认密码 |
 | 搜索 | `searchMode` | `menu` | `menu` 图片菜单 / `text` 文本列表 |
 | 下载 | `downloadSource` | `auto` | `auto` / `official` 优先官方直链，`cdn` 只逐页下载 |
-| 下载 | `downloadConcurrency` | `10` | 逐页下载并发数 |
+| 下载 | `downloadConcurrency` | `6` | 逐页下载并发数 |
 | 图片 | `imageCompression.enabled` | `true` | 重新编码 PDF 内页 |
 | 图片 | `antiGzip.enabled` | `true` | 给逐张图片与缩略图加水印 |
 | 发送 | `fileSendMethod` | `file` | `file` 传本地路径，`buffer` 传文件内容 |
