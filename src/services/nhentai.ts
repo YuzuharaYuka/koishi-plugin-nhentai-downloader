@@ -3,6 +3,7 @@
  */
 import type { Config } from '../config'
 import { type DownloadTask, TaskStore } from './task'
+import { ListingStore } from './listing'
 import { logger, getErrorMessage } from '../utils'
 import { DEFAULT_THUMB_CDN, DETAIL_COVER_TIMEOUT_MS, MENU_COVER_TIMEOUT_MS } from '../constants'
 import { Processor } from '../processor'
@@ -298,6 +299,9 @@ export class NhentaiService {
 
   /** 进行中的下载任务与失败页记录，供取消与重试使用 */
   readonly tasks = new TaskStore()
+
+  /** 最近一次搜索列表，供 `nh.download 3` 按序号选择 */
+  readonly listings = new ListingStore<MenuGallery>()
 
   async downloadGallery(
     id: string,

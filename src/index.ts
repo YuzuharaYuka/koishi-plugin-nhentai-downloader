@@ -3,7 +3,7 @@ import { Context } from 'koishi'
 import type {} from '@koishijs/plugin-console'
 import { PLUGIN_NAME } from './constants'
 import { type Config, normalizeConfig } from './config'
-import { logger } from './utils'
+import { logger, setLoggerLevel } from './utils'
 import { NhentaiPlugin } from './plugin'
 import { registerAllCommands } from './commands'
 import { createLinkRecognitionMiddleware } from './middleware'
@@ -24,8 +24,9 @@ export const usage = `
 
 | 指令 | 别名 | 说明 |
 | :--- | :--- | :--- |
-| \`nh.search <关键词/ID>\` | \`nh搜索\` | 按关键词或作品 ID 搜索，\`-s\` 排序、\`-l\` 筛选语言 |
-| \`nh.download <ID/链接>\` | \`nh下载\` | 下载作品，\`-p\` PDF、\`-z\` ZIP、\`-i\` 逐张图片、\`-k\` 密码 |
+| \`nh.search <关键词/ID>\` | \`nh搜索\` | 按关键词或作品 ID 搜索，\`-s\` 排序、\`-l\` 筛选语言、\`-n\` 条数 |
+| \`nh.download <ID/链接/序号>\` | \`nh下载\` | 下载作品，\`-p\` PDF、\`-z\` ZIP、\`-i\` 逐张图片、\`-k\` 密码、\`-r\` 页码 |
+| \`nh.info <ID/链接>\` | \`nh详情\` | 查看作品详情 |
 | \`nh.popular\` | \`nh热门\` | 今日热门，等价于 \`nh.search -s popular-today\` |
 | \`nh.random\` | \`nh随机\` | 随机推荐，\`Y\` 下载、\`F\` 换一个、\`N\` 退出 |
 | \`nh.cancel\` | \`nh取消\` | 取消当前会话所有进行中的下载 |
@@ -42,6 +43,7 @@ export const usage = `
 
 export function apply(ctx: Context, rawConfig: Config) {
   const config = normalizeConfig(rawConfig)
+  setLoggerLevel(Boolean(config.debug))
 
   ctx.inject(['console'], (ctx) => {
     ctx.console.addEntry({

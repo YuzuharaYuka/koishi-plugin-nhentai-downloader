@@ -3,7 +3,7 @@
  */
 import { Session, h } from 'koishi'
 import type { Config } from './config'
-import { logger, bufferToDataURI, sleep, getErrorMessage } from './utils'
+import { logger, bufferToDataURI, sleep, getErrorMessage, parsePageRange } from './utils'
 import type { SearchResult, Tag, MenuGallery } from './types'
 import { ApiService } from './services/api'
 import { NhentaiService } from './services/nhentai'
@@ -20,12 +20,20 @@ export interface DownloadOptions {
   image?: boolean
   key?: string
   noPassword?: boolean
+  pages?: string
 }
 
 export interface SearchOptions {
   sort?: ValidSortOption
   lang?: 'chinese' | 'japanese' | 'english' | 'all'
 }
+
+const NEXT_INPUT = /^(f+|下一页|下页|下|翻页|next|more)$/i
+const PREV_INPUT = /^(b+|上一页|上页|上|prev|back)$/i
+const EXIT_INPUT = /^(n+|q|退出|取消|结束|exit|quit)$/i
+const YES_INPUT = /^(y|yes|下载|下|好|是)$/i
+const REFRESH_INPUT = /^(f|换|换一个|下一个|next)$/i
+const NO_INPUT = /^(n|no|退出|取消|结束|quit)$/i
 
 function formatMegabytes(size: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
@@ -62,6 +70,8 @@ export interface SearchHandlerOptions {
   showLink?: boolean
   useForward?: boolean
   forwardSupportedPlatforms?: string[]
+  /** 覆盖配置里的每页条数 */
+  limit?: number
 }
 
 const tagTypeDisplayMap: Record<Tag['type'], string> = {
@@ -257,6 +267,7 @@ async function handlePagination(
   onDownload: (galleryId: string) => Promise<void>,
 ): Promise<void> {
   const state = createPaginationState(initialResult)
+  let misses = 0
 
   while (true) {
     const startIndex = (state.currentDisplayPage - 1) * limit
@@ -317,16 +328,25 @@ async function handlePagination(
       break
     }
 
-    if (await handleUserInput(
+    const outcome = await handleUserInput(
       reply,
       state,
       displayedResults,
       totalDisplayPages,
       session,
       onDownload,
-    ) === 'break') {
-      break
+    )
+    if (outcome === 'break') break
+    if (outcome === 'invalid') {
+      misses++
+      if (misses >= 2) {
+        await session.send(`连续输错两次，已退出。回复 1-${displayedResults.length} 选择，或重新搜索。`)
+        break
+      }
+      await session.send(`回复 1-${displayedResults.length} 下载，F 下一页，B 上一页，N 退出。`)
+      continue
     }
+    misses = 0
   }
 }
 
@@ -337,26 +357,34 @@ async function handleUserInput(
   totalDisplayPages: number,
   session: Session,
   onDownload: (galleryId: string) => Promise<void>,
-): Promise<'continue' | 'break'> {
-  const lowerReply = reply.toLowerCase()
+): Promise<'continue' | 'break' | 'invalid'> {
+  const text = reply.trim()
 
-  if (lowerReply === 'n') {
+  if (EXIT_INPUT.test(text)) {
     await session.send('操作已取消。')
     return 'break'
   }
 
-  if (lowerReply === 'f' && state.currentDisplayPage < totalDisplayPages) {
-    state.currentDisplayPage++
+  if (NEXT_INPUT.test(text)) {
+    if (state.currentDisplayPage >= totalDisplayPages) {
+      await session.send('已经是最后一页了。')
+    } else {
+      state.currentDisplayPage++
+    }
     return 'continue'
   }
 
-  if (lowerReply === 'b' && state.currentDisplayPage > 1) {
-    state.currentDisplayPage--
+  if (PREV_INPUT.test(text)) {
+    if (state.currentDisplayPage <= 1) {
+      await session.send('已经是第一页了。')
+    } else {
+      state.currentDisplayPage--
+    }
     return 'continue'
   }
 
-  if (/^\d+$/.test(reply)) {
-    const selectedIndex = parseInt(reply, 10) - 1
+  if (/^\d+$/.test(text)) {
+    const selectedIndex = parseInt(text, 10) - 1
     if (selectedIndex >= 0 && selectedIndex < displayedResults.length) {
       const gallery = displayedResults[selectedIndex]
       if (gallery?.id) {
@@ -364,12 +392,10 @@ async function handleUserInput(
         return 'break'
       }
     }
-    await session.send('无效的选择。')
-    return 'continue'
+    return 'invalid'
   }
 
-  await session.send('无效的输入，已退出交互。')
-  return 'break'
+  return 'invalid'
 }
 
 export async function handleRandomWithInteraction(
@@ -395,6 +421,7 @@ export async function handleRandomWithInteraction(
         }
 
         const { gallery, cover } = result
+        nhentaiService.listings.save(sessionScope(session), [gallery], 1)
         const coverBuffer = cover ? cover.buffer : Buffer.alloc(0)
 
         try {
@@ -407,14 +434,14 @@ export async function handleRandomWithInteraction(
             break
           }
 
-          const lowerReply = reply.toLowerCase()
-          if (lowerReply === 'y') {
+          const text = reply.trim()
+          if (YES_INPUT.test(text)) {
             await session.execute(`nh.download ${randomId}`)
             break
-          } else if (lowerReply === 'f') {
+          } else if (REFRESH_INPUT.test(text)) {
             await session.send('正在进行一次天降好运...')
             continue
-          } else if (lowerReply === 'n') {
+          } else if (NO_INPUT.test(text)) {
             await session.send('操作已取消。')
             break
           } else {
@@ -457,6 +484,7 @@ async function handleRandomWithTextMode(
     }
 
     const { gallery, cover } = result
+    nhentaiService.listings.save(sessionScope(session), [gallery], 1)
     const galleryNode = formatGalleryInfo(gallery, undefined, {
       showTags: config.textMode.showTags,
       showLink: config.textMode.showLink,
@@ -481,11 +509,11 @@ async function handleRandomWithTextMode(
       break
     }
 
-    const lowerReply = reply.toLowerCase()
-    if (lowerReply === 'y') {
+    const text = reply.trim()
+    if (YES_INPUT.test(text)) {
       await session.execute(`nh.download ${currentId}`)
       break
-    } else if (lowerReply === 'f') {
+    } else if (REFRESH_INPUT.test(text)) {
       await session.send('正在进行一次天降好运...')
       const randomId = await nhentaiService.getRandomGalleryId()
       if (!randomId) {
@@ -494,7 +522,7 @@ async function handleRandomWithTextMode(
       }
       currentId = randomId
       continue
-    } else if (lowerReply === 'n') {
+    } else if (NO_INPUT.test(text)) {
       await session.send('操作已取消。')
       break
     } else {
@@ -519,6 +547,7 @@ export async function handleIdSearchWithMenu(
   }
 
   const { gallery, cover } = result
+  nhentaiService.listings.save(sessionScope(session), [gallery], 1)
   const coverBuffer = cover ? cover.buffer : Buffer.alloc(0)
 
   try {
@@ -527,9 +556,9 @@ export async function handleIdSearchWithMenu(
     const reply = await promptAnswer(session, config.promptTimeout * 1000)
     if (!reply) {
       await session.send('操作超时，已自动取消。')
-    } else if (reply.toLowerCase() === 'y') {
+    } else if (YES_INPUT.test(reply.trim())) {
       await session.execute(`nh.download ${id}`)
-    } else if (reply.toLowerCase() === 'n') {
+    } else if (NO_INPUT.test(reply.trim())) {
       await session.send('操作已取消。')
     } else {
        await session.send('无效输入，操作已取消。')
@@ -545,6 +574,48 @@ export async function handleIdSearchWithMenu(
       promptDownload: true
     })
   }
+}
+
+export async function handleGalleryInfo(
+  session: Session,
+  id: string,
+  nhentaiService: NhentaiService,
+  menuService: MenuService | null,
+  config: Config,
+): Promise<void> {
+  await session.send(quote(session) + `正在获取画廊 ${id} 信息…`)
+  const result = await nhentaiService.getGalleryWithCover(id, { watermark: false })
+  if (!result) {
+    await session.send(`获取画廊 ${id} 信息失败，请检查ID是否正确。`)
+    return
+  }
+
+  const { gallery, cover } = result
+  nhentaiService.listings.save(sessionScope(session), [gallery], 1)
+
+  if (menuService && config.searchMode === 'menu') {
+    try {
+      await menuService.sendDetailMenu(session, gallery, cover?.buffer ?? Buffer.alloc(0), false)
+      return
+    } catch (error: any) {
+      logger.warn(`详情菜单生成失败，回退文字：${getErrorMessage(error)}`)
+    }
+  }
+
+  const galleryNode = formatGalleryInfo(gallery, undefined, {
+    showTags: config.textMode.showTags,
+    showLink: config.textMode.showLink,
+  })
+  const messageContent = h('message', {}, galleryNode)
+  if (cover?.buffer && config.textMode.showThumbnails) {
+    messageContent.children.push(h.image(bufferToDataURI(cover.buffer, `image/${cover.extension}`)))
+  }
+  await sendWithOptionalForward(
+    session,
+    messageContent,
+    config.textMode.useForward,
+    FORWARD_SUPPORTED_PLATFORMS,
+  )
 }
 
 export async function handleIdSearch(
@@ -563,6 +634,7 @@ export async function handleIdSearch(
   }
 
   const { gallery, cover } = result
+  nhentaiService.listings.save(sessionScope(session), [gallery], 1)
   const galleryNode = formatGalleryInfo(gallery, undefined, {
     showTags: config.textMode.showTags,
     showLink: config.textMode.showLink,
@@ -579,7 +651,7 @@ export async function handleIdSearch(
     const reply = await promptAnswer(session, config.promptTimeout * 1000)
     if (!reply) {
       await session.send('操作超时，已自动取消。')
-    } else if (reply.toLowerCase() === 'y') {
+    } else if (YES_INPUT.test(reply.trim())) {
       await session.execute(`nh.download ${id}`)
     } else {
       await session.send('操作已取消。')
@@ -595,8 +667,15 @@ export async function handleKeywordSearchWithMenu(
   nhentaiService: NhentaiService,
   menuService: MenuService,
   config: Config,
+  display: { limit?: number } = {},
 ): Promise<void> {
-  const sort = options.sort, lang = options.lang || config.defaultSearchLanguage, limit = config.menuMode.columns * config.menuMode.maxRows
+  const sort = options.sort, lang = options.lang || config.defaultSearchLanguage
+  const maxMenuItems = config.menuMode.columns * config.menuMode.maxRows
+  const limit = Math.min(
+    25,
+    Math.max(1, maxMenuItems),
+    Math.max(1, display.limit ?? maxMenuItems),
+  )
   const effectiveQuery = buildSearchQuery(query, lang)
   const initialResult = await apiService.searchGalleries(effectiveQuery, 1, sort)
 
@@ -618,6 +697,7 @@ export async function handleKeywordSearchWithMenu(
       async (displayedResults, startIndex, totalResults) => {
         const totalPages = Math.max(1, Math.ceil(totalResults / Math.max(limit, 1)))
         const page = Math.floor(startIndex / Math.max(limit, 1)) + 1
+        nhentaiService.listings.save(sessionScope(session), displayedResults, page)
         await menuService.sendSearchMenu(session, displayedResults, totalResults, startIndex, { page, totalPages })
       },
       async (galleryId) => {
@@ -647,7 +727,10 @@ export async function handleKeywordSearch(
     showLink = true,
   } = handlerOptions
 
-  const limit = config.textMode.searchResultLimit > 0 ? config.textMode.searchResultLimit : 10, sort = options.sort, lang = options.lang || config.defaultSearchLanguage
+  const limit = Math.min(
+    25,
+    Math.max(1, handlerOptions.limit ?? (config.textMode.searchResultLimit > 0 ? config.textMode.searchResultLimit : 10)),
+  ), sort = options.sort, lang = options.lang || config.defaultSearchLanguage
   const effectiveQuery = buildSearchQuery(query, lang)
   const initialResult = await apiService.searchGalleries(effectiveQuery, 1, sort)
 
@@ -666,6 +749,7 @@ export async function handleKeywordSearch(
     apiService,
     config,
     async (displayedResults, startIndex, totalResults) => {
+      nhentaiService.listings.save(sessionScope(session), displayedResults, Math.floor(startIndex / Math.max(limit, 1)) + 1)
       const covers = config.textMode.showThumbnails
         ? await nhentaiService.getCoversForGalleries(displayedResults)
         : new Map()
@@ -704,9 +788,14 @@ export function outputDisplayName(filename: string): string {
   return filename.replace(/\.(pdf|zip)$/i, '')
 }
 
-/** 下载任务的会话键：同一用户在不同频道互不影响 */
-function taskKey(session: Session): string {
+/** 下载任务的会话作用域：同一用户在不同频道互不影响 */
+export function sessionScope(session: Session): string {
   return `${session.platform}:${session.guildId ?? session.channelId}:${session.userId}`
+}
+
+/** 与 ehentai-downloader 一致的引用前缀 */
+function quote(session: Session): string {
+  return session.messageId ? `<quote id="${session.messageId}"/>` : ''
 }
 
 export async function handleDownloadCommand(
@@ -734,12 +823,19 @@ export async function handleDownloadCommand(
     ? undefined
     : options.key || config.defaultPassword
 
+  const range = parsePageRange(options.pages)
+  if (range.error) {
+    await session.send(range.error)
+    return
+  }
+  const onlyIndexes = range.indexes ?? retry?.onlyIndexes
+
   if (outputType === 'pdf' && !canvasAvailable()) {
     await session.send('生成 PDF 需要 @napi-rs/canvas，但当前加载失败。请在 Koishi 项目目录执行 yarn install 后重启；也可以先用 -z 输出 ZIP。')
     return
   }
 
-  const key = taskKey(session)
+  const key = sessionScope(session)
   const task = nhentaiService.tasks.start(key, id, outputType, 0)
 
   try {
@@ -749,7 +845,7 @@ export async function handleDownloadCommand(
       password,
       undefined,
       task,
-      retry ? { onlyIndexes: retry.onlyIndexes } : {},
+      onlyIndexes ? { onlyIndexes } : {},
     )
 
     if ('error' in result) {
@@ -881,7 +977,7 @@ export async function handleDownloadCommand(
 
 /** nh.cancel：取消当前会话所有进行中的下载 */
 export async function handleCancelCommand(session: Session, nhentaiService: NhentaiService): Promise<void> {
-  const cancelled = nhentaiService.tasks.cancelScope(taskKey(session))
+  const cancelled = nhentaiService.tasks.cancelScope(sessionScope(session))
   if (!cancelled.length) {
     await session.send('当前没有进行中的下载。')
     return
@@ -907,14 +1003,14 @@ export async function handleRetryCommand(
   config: Config,
   baseDir?: string,
 ): Promise<void> {
-  const record = nhentaiService.tasks.takeFailed(taskKey(session))
+  const record = nhentaiService.tasks.takeFailed(sessionScope(session))
   if (!record) {
     await session.send('没有可重试的失败页（记录保留 30 分钟）。')
     return
   }
 
   const pages = record.indexes.map((index) => index + 1).join(', ')
-  await session.send(`正在重试画廊 ${record.galleryId} 的 ${record.indexes.length} 张失败图片（页码 ${pages}）…`)
+  await session.send(quote(session) + `正在重试画廊 ${record.galleryId} 的 ${record.indexes.length} 张失败图片（页码 ${pages}）…`)
   await handleDownloadCommand(
     session,
     record.galleryId,

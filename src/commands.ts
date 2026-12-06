@@ -8,7 +8,7 @@ import { ApiService } from './services/api'
 import { normalizeSortOption } from './services/api'
 import { NhentaiService } from './services/nhentai'
 import { MenuService } from './services/menu'
-import { handleIdSearch, handleKeywordSearch, handleKeywordSearchWithMenu, handleIdSearchWithMenu, handleRandomWithInteraction, SearchOptions } from './handlers'
+import { handleIdSearch, handleKeywordSearch, handleKeywordSearchWithMenu, handleIdSearchWithMenu, handleRandomWithInteraction, handleGalleryInfo, sessionScope, SearchOptions } from './handlers'
 import { handleCancelCommand, handleDownloadCommand, handleRetryCommand, DownloadOptions } from './handlers'
 import { galleryIdRegex, LANGUAGE_DISPLAY_MAP, VALID_SORT_OPTIONS, VALID_LANG_OPTIONS } from './constants'
 
@@ -27,6 +27,11 @@ export function registerSearchCommands(
     .alias('nh搜索', 'nhsearch', 'nh search')
     .option('sort', '-s <value:string> 排序：date / popular / popular-today / popular-week / popular-month，可简写 today / week / month')
     .option('lang', '-l <value:string> 语言筛选：chinese / japanese / english / all')
+    .option('limit', '-n <count:number> 本次展示条数（覆盖配置值）')
+    .option('grid', '--grid 强制使用图片菜单')
+    .option('text', '--text 强制使用文字列表')
+    .option('noTags', '--no-tags 文字列表不展示标签')
+    .option('forward', '--forward 文字列表使用合并转发')
     .action(async ({ session, options }, ...queryParts) => {
       if (!session) return
       options = options || {}
@@ -57,6 +62,17 @@ export function registerSearchCommands(
         lang: options.lang as SearchOptions['lang'],
       }
 
+      // 指令级覆盖：--text 强制文字，--grid 在有 canvas 时强制图片菜单
+      const limitValue = Number.parseInt(String(options.limit ?? ''), 10)
+      const limit = Number.isInteger(limitValue) && limitValue > 0 ? Math.min(limitValue, 25) : undefined
+      const useMenu = !options.text && Boolean(menuService) && (Boolean(options.grid) || config.searchMode === 'menu')
+      const textOptions = {
+        useForward: options.forward ? true : config.textMode.useForward,
+        showTags: options.noTags ? false : config.textMode.showTags,
+        showLink: config.textMode.showLink,
+        limit,
+      }
+
       const displayQuery = query || '热门漫画'
       const effectiveLang = searchOptions.lang || config.defaultSearchLanguage
       const langDisplay = LANGUAGE_DISPLAY_MAP[effectiveLang]
@@ -65,26 +81,19 @@ export function registerSearchCommands(
       await session.send(h('quote', { id: session.messageId }) + searchMessage)
       try {
         if (query && /^\d+$/.test(query)) {
-          if (config.searchMode === 'menu' && menuService) {
+          if (useMenu && menuService) {
             await handleIdSearchWithMenu(session, query, nhentaiService, menuService, config)
           } else {
             await handleIdSearch(session, query, nhentaiService, config, {
-              useForward: config.textMode.useForward,
-              showTags: config.textMode.showTags,
-              showLink: config.textMode.showLink,
+              ...textOptions,
               promptDownload: true,
             })
           }
         } else {
-          // 根据配置的搜索模式选择处理方式
-          if (config.searchMode === 'menu' && menuService) {
-            await handleKeywordSearchWithMenu(session, query, searchOptions, apiService, nhentaiService, menuService, config)
+          if (useMenu && menuService) {
+            await handleKeywordSearchWithMenu(session, query, searchOptions, apiService, nhentaiService, menuService, config, { limit })
           } else {
-            await handleKeywordSearch(session, query, searchOptions, apiService, nhentaiService, config, {
-              useForward: config.textMode.useForward,
-              showTags: config.textMode.showTags,
-              showLink: config.textMode.showLink,
-            })
+            await handleKeywordSearch(session, query, searchOptions, apiService, nhentaiService, config, textOptions)
           }
         }
       } catch (error: any) {
@@ -100,6 +109,7 @@ export function registerDownloadCommands(
   ctx: Context,
   config: Config,
   getNhentaiService: () => NhentaiService,
+  getMenuService: () => MenuService | null,
   ensureInitialized: (session: Session) => boolean,
   nhCmd: Command,
 ): void {
@@ -111,6 +121,7 @@ export function registerDownloadCommands(
     .option('image', '-i 逐张发送图片')
     .option('key', '-k <password:string> 为 PDF / ZIP 设置密码')
     .option('noPassword', '--no-password 不加密，忽略默认密码')
+    .option('pages', '-r <pages:string> 页码范围，例如 1-20、1,3,5')
     .action(async ({ session, options }, idOrUrl) => {
       if (!session) return
       options = options || {}
@@ -118,7 +129,13 @@ export function registerDownloadCommands(
       if (!idOrUrl) return session.send('请输入要下载的漫画ID或链接。')
 
       const nhentaiService = getNhentaiService()
-      const match = idOrUrl.match(galleryIdRegex)
+      // 支持 nh.download 3：优先把 1-2 位数字当成上一次列表的序号
+      let target = idOrUrl.trim()
+      if (/^\d{1,2}$/.test(target)) {
+        const picked = nhentaiService.listings.pick(sessionScope(session), Number.parseInt(target, 10))
+        if (picked?.id) target = String(picked.id)
+      }
+      const match = target.match(galleryIdRegex)
       if (!match || !match[1]) return session.send('输入的ID或链接无效，请检查后重试。')
 
       const id = match[1]
@@ -133,8 +150,26 @@ export function registerDownloadCommands(
     })
 
   nhCmd
+    .subcommand('.info <idOrUrl>', '查看作品详情')
+    .alias('nh详情', 'nhinfo', 'nh info')
+    .action(async ({ session }, idOrUrl) => {
+      if (!session) return
+      if (!ensureInitialized(session)) return
+      if (!idOrUrl) return session.send('请输入要查看的漫画ID或链接。')
+      const match = idOrUrl.trim().match(galleryIdRegex)
+      if (!match || !match[1]) return session.send('输入的ID或链接无效，请检查后重试。')
+      await handleGalleryInfo(
+        session,
+        match[1],
+        getNhentaiService(),
+        getMenuService(),
+        config,
+      )
+    })
+
+  nhCmd
     .subcommand('.cancel', '取消当前会话所有进行中的下载')
-    .alias('nh取消')
+    .alias('nh取消', 'nhcancel')
     .action(async ({ session }) => {
       if (!session) return
       if (!ensureInitialized(session)) return
@@ -143,7 +178,7 @@ export function registerDownloadCommands(
 
   nhCmd
     .subcommand('.retry', '只补下上一次逐张下载失败的页')
-    .alias('nh重试')
+    .alias('nh重试', 'nhretry')
     .action(async ({ session }) => {
       if (!session) return
       if (!ensureInitialized(session)) return
@@ -195,6 +230,6 @@ export function registerAllCommands(
   ensureInitialized: (session: Session) => boolean,
 ): void {
   const nhCmd = registerSearchCommands(ctx, config, getApiService, getNhentaiService, getMenuService, ensureInitialized)
-  registerDownloadCommands(ctx, config, getNhentaiService, ensureInitialized, nhCmd)
+  registerDownloadCommands(ctx, config, getNhentaiService, getMenuService, ensureInitialized, nhCmd)
   registerRandomCommands(config, getNhentaiService, getMenuService, ensureInitialized, nhCmd)
 }

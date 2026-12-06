@@ -34,14 +34,12 @@ export class NhentaiPlugin {
     await this.processor.initializeCache()
     this.nhentaiService = new NhentaiService(this.apiService, this.config, this.processor)
 
-    // 初始化菜单服务（仅在图片菜单模式下，且 canvas 可用时）
-    if (this.config.searchMode === 'menu') {
-      if (canvasAvailable()) {
-        this.menuService = new MenuService(this.config, this.nhentaiService)
-        logger.debug('图片菜单服务已启用')
-      } else {
-        logger.warn('未加载 @napi-rs/canvas，搜索结果改用文字列表')
-      }
+    // 初始化菜单服务：只要 canvas 可用就创建，搜索时可用 --grid / --text 覆盖
+    if (canvasAvailable()) {
+      this.menuService = new MenuService(this.config, this.nhentaiService)
+      logger.debug('图片菜单服务已启用')
+    } else {
+      logger.warn('未加载 @napi-rs/canvas，搜索结果改用文字列表')
     }
 
     this.isInitialized = true
@@ -89,6 +87,7 @@ export class NhentaiPlugin {
   // 清理插件资源，支持热重载
   public dispose(): void {
     this.nhentaiService?.tasks.clear()
+    this.nhentaiService?.listings.clear()
     this.menuService?.dispose()
     this.apiService?.dispose()
     this.processor?.dispose()

@@ -17,14 +17,15 @@ npm i koishi-plugin-nhentai-downloader
 | 指令 | 别名 | 说明 |
 | :--- | :--- | :--- |
 | `nh.search <关键词/ID>` | `nh搜索` | 搜索作品 |
-| `nh.download <ID/链接>` | `nh下载` | 下载作品 |
+| `nh.download <ID/链接/序号>` | `nh下载` | 下载作品 |
+| `nh.info <ID/链接>` | `nh详情` | 查看作品详情 |
 | `nh.popular` | `nh热门` | 今日热门 |
 | `nh.random` | `nh随机` | 随机推荐 |
 | `nh.cancel` | `nh取消` | 取消当前会话所有进行中的下载 |
 | `nh.retry` | `nh重试` | 补下上次失败的页 |
 
-- `nh.search`：`-s` 排序取 `date` / `popular` / `popular-today` / `popular-week` / `popular-month`（可简写 `today` / `week` / `month`），`-l` 取 `chinese` / `japanese` / `english` / `all`。
-- `nh.download`：`-p` PDF、`-z` ZIP、`-i` 逐张图片、`-k <密码>` 加密、`--no-password` 跳过默认密码；不指定时用 `defaultOutput`。
+- `nh.search`：`-s` 排序取 `date` / `popular` / `popular-today` / `popular-week` / `popular-month`（可简写 `today` / `week` / `month`），`-l` 取 `chinese` / `japanese` / `english` / `all`；`-n` 覆盖条数，`--grid` / `--text` 强制菜单或列表，`--no-tags` 不显示标签，`--forward` 使用合并转发。
+- `nh.download`：`-p` PDF、`-z` ZIP、`-i` 逐张图片、`-k <密码>` 加密、`--no-password` 跳过默认密码、`-r` 页码范围（如 `1-20`）；不指定格式时用 `defaultOutput`；也支持回复 `nh.download 3` 选择上一次列表的第 3 项。
 - 同一会话可以同时下载多本不同的漫画；重复下载同一本会取消上一轮同画廊任务，`nh.cancel` 会取消该会话全部进行中的任务。
 - 关键词支持官方过滤语法，如 `artist:name`、`language:chinese`、`pages:>50`、`favorites:>=1000`，`-tag:netorare` 表示排除。
 - 搜索结果回复序号下载，`F` 下一页、`B` 上一页、`N` 退出；`nh.random` 用 `Y` / `F` / `N`。
