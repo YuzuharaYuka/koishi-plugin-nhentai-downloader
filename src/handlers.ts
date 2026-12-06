@@ -939,18 +939,18 @@ export async function handleDownloadCommand(
         }
 
         if (useForward) {
-          const imageMessages: ReturnType<typeof h>[] = []
-          for (const item of imageElements) {
-            const buffer = await readImage(item)
-            if (!buffer) continue
-            imageMessages.push(h('message', {}, [h.image(bufferToDataURI(buffer, `image/${item.extension}`))]))
-          }
-          // 一次转发塞几十张图容易超过平台限制，分批发送
+          // 一次转发塞几十张图容易超过平台限制；逐批读取，避免把所有图片同时留在内存
           const batchSize = 20
-          for (let i = 0; i < imageMessages.length; i += batchSize) {
-            const batch = imageMessages.slice(i, i + batchSize)
+          for (let i = 0; i < imageElements.length; i += batchSize) {
+            const batch: ReturnType<typeof h>[] = []
+            for (const item of imageElements.slice(i, i + batchSize)) {
+              const buffer = await readImage(item)
+              if (!buffer) continue
+              batch.push(h('message', {}, [h.image(bufferToDataURI(buffer, `image/${item.extension}`))]))
+            }
+            if (!batch.length) continue
             await session.send(h('message', { forward: true }, batch))
-            if (i + batchSize < imageMessages.length) await sleep(600)
+            if (i + batchSize < imageElements.length) await sleep(600)
           }
         } else {
           for (let i = 0; i < imageElements.length; i++) {
