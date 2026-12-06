@@ -183,7 +183,7 @@ export class StreamProcessor {
     const downloadedImages = new Map<number, DownloadedImage>()
     const notifier = new BatchNotifier()
 
-    let nextExpectedIndex = 0
+    let nextIndex = 0
     let processedCount = 0
     let allWorkersDone = false
 
@@ -240,24 +240,25 @@ export class StreamProcessor {
       notifier.notify()
     })
 
-    while (nextExpectedIndex < imageUrls.length) {
+    while (nextIndex < imageUrls.length) {
       task?.throwIfCancelled()
-      const image = downloadedImages.get(nextExpectedIndex)
+      const expected = imageUrls[nextIndex].index
+      const image = downloadedImages.get(expected)
       if (image) {
-        downloadedImages.delete(nextExpectedIndex)
+        downloadedImages.delete(expected)
         yield image
-        nextExpectedIndex++
+        nextIndex++
         continue
       }
 
       // 所有 worker 结束后该页仍未出现，说明下载确实失败
       if (allWorkersDone) {
-        nextExpectedIndex++
+        nextIndex++
         continue
       }
 
       const seen = notifier.current
-      if (downloadedImages.has(nextExpectedIndex) || allWorkersDone) continue
+      if (downloadedImages.has(expected) || allWorkersDone) continue
       await notifier.waitFor(seen)
     }
 
@@ -282,7 +283,7 @@ export class StreamProcessor {
     const processedBuffer = new Map<number, CachedDownloadedImage>()
     const notifier = new BatchNotifier()
 
-    let nextYieldIndex = 0
+    let nextIndex = 0
     let downloadedCount = 0
     let successCount = 0
     let allDownloaded = false
@@ -349,24 +350,25 @@ export class StreamProcessor {
       notifier.notify()
     })
 
-    // 按页序产出：已完成的页立即交出，未完成的页等待 worker 通知
-    while (nextYieldIndex < imageUrls.length) {
-      const image = processedBuffer.get(nextYieldIndex)
+    // 按 imageUrls 的顺序产出：支持 -r 产生的任意起始页，不要求从 0 开始
+    while (nextIndex < imageUrls.length) {
+      const expected = imageUrls[nextIndex].index
+      const image = processedBuffer.get(expected)
       if (image) {
-        processedBuffer.delete(nextYieldIndex)
-        nextYieldIndex++
+        processedBuffer.delete(expected)
+        nextIndex++
         yield image
         continue
       }
 
       if (allDownloaded) {
-        logger.warn(`跳过未能下载的图片 [galleryId=${galleryId}, index=${nextYieldIndex + 1}]`)
-        nextYieldIndex++
+        logger.warn(`跳过未能下载的图片 [galleryId=${galleryId}, index=${expected + 1}]`)
+        nextIndex++
         continue
       }
 
       const seen = notifier.current
-      if (processedBuffer.has(nextYieldIndex) || allDownloaded) continue
+      if (processedBuffer.has(expected) || allDownloaded) continue
       await notifier.waitFor(seen)
     }
 

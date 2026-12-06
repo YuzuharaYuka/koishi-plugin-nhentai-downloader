@@ -72,10 +72,8 @@ export async function createZip(
   // 异步处理图片流并添加到 ZIP
   ;(async () => {
     try {
-      let nextPageNum = 0
+      let appendedCount = 0
       let skippedCount = 0
-      // 临时缓存用于保持页面顺序
-      const pageBuffer = new Map<number, { buffer: Buffer; extension: string }>()
 
       for await (const { index, buffer, extension } of imageStream) {
         // 容错处理：跳过无效 buffer 而不是终止整个流程
@@ -90,19 +88,13 @@ export async function createZip(
           continue
         }
 
-        pageBuffer.set(index, { buffer, extension })
+        // 直接按图片自身页码命名；-r 只下载部分页时不会因为缺少第 0 页而得到空 ZIP
+        const pageNum = (index + 1).toString().padStart(3, '0')
+        const fileName = folderName ? `${folderName}/${pageNum}.${extension}` : `${pageNum}.${extension}`
+        zip.append(buffer, { name: fileName })
+        appendedCount++
 
-        // 按顺序将图片写入 ZIP，确保页面编号连续
-        while (pageBuffer.has(nextPageNum)) {
-          const { buffer: img, extension: ext } = pageBuffer.get(nextPageNum)!
-          pageBuffer.delete(nextPageNum)
-          const pageNum = (nextPageNum + 1).toString().padStart(3, '0')
-          const fileName = folderName ? `${folderName}/${pageNum}.${ext}` : `${pageNum}.${ext}`
-          zip.append(img, { name: fileName })
-          nextPageNum++
-
-          if (nextPageNum % GC_TRIGGER_INTERVAL === 0 && global.gc) global.gc() // 定期触发垃圾回收
-        }
+        if (appendedCount % GC_TRIGGER_INTERVAL === 0 && global.gc) global.gc() // 定期触发垃圾回收
       }
 
       if (skippedCount > 0) {
@@ -150,9 +142,8 @@ export async function createZipFile(
   zip.pipe(output)
 
   try {
-    let nextPageNum = 0
+    let appendedCount = 0
     let skippedCount = 0
-    const pageBuffer = new Map<number, { buffer: Buffer; extension: string }>()
 
     for await (const image of imageStream) {
       const { index, buffer, extension } = image
@@ -167,16 +158,11 @@ export async function createZipFile(
         continue
       }
 
-      pageBuffer.set(index, { buffer, extension })
-      while (pageBuffer.has(nextPageNum)) {
-        const { buffer: img, extension: ext } = pageBuffer.get(nextPageNum)!
-        pageBuffer.delete(nextPageNum)
-        const pageNum = (nextPageNum + 1).toString().padStart(3, '0')
-        const fileName = folderName ? `${folderName}/${pageNum}.${ext}` : `${pageNum}.${ext}`
-        zip.append(img, { name: fileName })
-        nextPageNum++
-        if (nextPageNum % GC_TRIGGER_INTERVAL === 0 && global.gc) global.gc()
-      }
+      const pageNum = (index + 1).toString().padStart(3, '0')
+      const fileName = folderName ? `${folderName}/${pageNum}.${extension}` : `${pageNum}.${extension}`
+      zip.append(buffer, { name: fileName })
+      appendedCount++
+      if (appendedCount % GC_TRIGGER_INTERVAL === 0 && global.gc) global.gc()
     }
 
     if (skippedCount > 0) {

@@ -830,7 +830,8 @@ export async function handleDownloadCommand(
     await session.send(range.error)
     return
   }
-  const onlyIndexes = range.indexes ?? retry?.onlyIndexes
+  // parsePageRange 返回 1 起的页码，下载器内部按 0 起的图片索引过滤
+  const onlyIndexes = range.indexes?.map((index) => index - 1) ?? retry?.onlyIndexes
 
   if (outputType === 'pdf' && !canvasAvailable()) {
     await session.send(MESSAGES.missingCanvasPdf)

@@ -1,9 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFile, rm } from 'fs/promises'
+import { tmpdir } from 'os'
+import { join } from 'path'
 import { TaskStore } from '../src/services/task'
 import { ListingStore } from '../src/services/listing'
 import { normalizeConfig } from '../src/config'
 import { parsePageRange, sanitizeFilename } from '../src/utils'
+import { createZipFile } from '../src/processors/zip'
 
 test('TaskStore 允许不同画廊并行，只取消同一画廊', () => {
   const store = new TaskStore()
@@ -56,4 +60,24 @@ test('normalizeConfig 应用 C 批默认值与夹逼', () => {
   assert.equal(config.cache.pdfCacheMaxSize, 256)
   assert.equal(config.apiKey, '')
   assert.equal(config.defaultPassword, '')
+})
+
+test('createZipFile 支持不从第 1 页开始的页码', async () => {
+  const out = join(tmpdir(), `nh-zip-${Date.now()}.zip`)
+  async function* images() {
+    yield { index: 2, buffer: Buffer.from('page-3'), extension: 'jpg' }
+    yield { index: 3, buffer: Buffer.from('page-4'), extension: 'jpg' }
+  }
+  try {
+    const size = await createZipFile(images(), out, undefined, 'gallery')
+    assert.ok(size > 22, `zip size ${size}`)
+    const zip = await readFile(out)
+    assert.equal(zip.subarray(0, 2).toString(), 'PK')
+    // 目录中央记录个数为 2（小端）
+    const eocd = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))
+    assert.ok(eocd >= 0)
+    assert.equal(zip.readUInt16LE(eocd + 10), 2)
+  } finally {
+    await rm(out, { force: true })
+  }
 })
