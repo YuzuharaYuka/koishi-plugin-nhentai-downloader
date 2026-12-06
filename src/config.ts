@@ -95,6 +95,25 @@ export const Config: Schema<Config> = Schema.intersect([
     ])
       .description('默认输出格式')
       .default('pdf'),
+    searchMode: Schema.union([
+      Schema.const('menu').description('图片菜单'),
+      Schema.const('text').description('文本列表'),
+    ])
+      .description('搜索结果展示方式')
+      .default('menu'),
+    enableLinkRecognition: Schema.boolean()
+      .description('自动识别消息中的画廊链接')
+      .default(false),
+  }).description('基础'),
+
+  Schema.object({
+    apiKey: Schema.string()
+      .role('secret')
+      .description('官方直链需要的 API Key，留空只用 CDN')
+      .default(''),
+  }).description('账号'),
+
+  Schema.object({
     defaultSearchLanguage: Schema.union([
       Schema.const('all').description('所有语言'),
       Schema.const('chinese').description('中文'),
@@ -103,25 +122,6 @@ export const Config: Schema<Config> = Schema.intersect([
     ])
       .description('默认语言筛选')
       .default('all'),
-    apiKey: Schema.string()
-      .role('secret')
-      .description('官方直链需要的 API Key，留空只用 CDN')
-      .default(''),
-    defaultPassword: Schema.string()
-      .role('secret')
-      .description('PDF / ZIP 的默认密码，留空不加密'),
-    enableLinkRecognition: Schema.boolean()
-      .description('自动识别消息中的画廊链接')
-      .default(false),
-  }).description('基础'),
-
-  Schema.object({
-    searchMode: Schema.union([
-      Schema.const('menu').description('图片菜单'),
-      Schema.const('text').description('文本列表'),
-    ])
-      .description('搜索结果展示方式')
-      .default('menu'),
     menuMode: Schema.object({
       columns: Schema.number()
         .min(1).max(5).step(1)
@@ -221,6 +221,10 @@ export const Config: Schema<Config> = Schema.intersect([
     ])
       .description('文件名使用的标题')
       .default('japanese'),
+    defaultPassword: Schema.string()
+      .role('secret')
+      .description('PDF / ZIP 默认密码，-k 可覆盖')
+      .default(''),
     imageSendDelay: Schema.number()
       .min(0).max(10).step(1)
       .description('图片发送间隔（秒）')

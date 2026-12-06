@@ -11,6 +11,7 @@ import { MenuService } from './services/menu'
 import { handleIdSearch, handleKeywordSearch, handleKeywordSearchWithMenu, handleIdSearchWithMenu, handleRandomWithInteraction, handleGalleryInfo, sessionScope, SearchOptions } from './handlers'
 import { handleCancelCommand, handleDownloadCommand, handleRetryCommand, DownloadOptions } from './handlers'
 import { galleryIdRegex, LANGUAGE_DISPLAY_MAP, VALID_SORT_OPTIONS, VALID_LANG_OPTIONS } from './constants'
+import { MESSAGES } from './messages'
 
 export function registerSearchCommands(
   ctx: Context,
@@ -39,7 +40,7 @@ export function registerSearchCommands(
 
       const query = queryParts.join(' ').trim()
       if (!query && !options.sort) {
-        return session.send('请输入搜索关键词或漫画ID。')
+        return session.send(MESSAGES.missingSearchInput)
       }
 
       const apiService = getApiService()
@@ -50,11 +51,11 @@ export function registerSearchCommands(
       const sort = normalizeSortOption(options.sort)
       if (options.sort && !sort) {
         return session.send(
-          `无效的排序选项: ${options.sort}\n可用值: ${VALID_SORT_OPTIONS.join(', ')}（可简写 today / week / month）`,
+          MESSAGES.invalidSort(options.sort, VALID_SORT_OPTIONS),
         )
       }
       if (options.lang && !VALID_LANG_OPTIONS.includes(options.lang as any)) {
-        return session.send(`无效的语言选项: ${options.lang}`)
+        return session.send(MESSAGES.invalidLanguage(options.lang))
       }
 
       const searchOptions: SearchOptions = {
@@ -126,7 +127,7 @@ export function registerDownloadCommands(
       if (!session) return
       options = options || {}
       if (!ensureInitialized(session)) return
-      if (!idOrUrl) return session.send('请输入要下载的漫画ID或链接。')
+      if (!idOrUrl) return session.send(MESSAGES.missingDownloadInput)
 
       const nhentaiService = getNhentaiService()
       // 支持 nh.download 3：优先把 1-2 位数字当成上一次列表的序号
@@ -136,7 +137,7 @@ export function registerDownloadCommands(
         if (picked?.id) target = String(picked.id)
       }
       const match = target.match(galleryIdRegex)
-      if (!match || !match[1]) return session.send('输入的ID或链接无效，请检查后重试。')
+      if (!match || !match[1]) return session.send(MESSAGES.invalidGalleryInput)
 
       const id = match[1]
       await session.send(h('quote', { id: session.messageId }) + `正在解析画廊 ${id}...`)
@@ -155,9 +156,9 @@ export function registerDownloadCommands(
     .action(async ({ session }, idOrUrl) => {
       if (!session) return
       if (!ensureInitialized(session)) return
-      if (!idOrUrl) return session.send('请输入要查看的漫画ID或链接。')
+      if (!idOrUrl) return session.send(MESSAGES.missingInfoInput)
       const match = idOrUrl.trim().match(galleryIdRegex)
-      if (!match || !match[1]) return session.send('输入的ID或链接无效，请检查后重试。')
+      if (!match || !match[1]) return session.send(MESSAGES.invalidGalleryInput)
       await handleGalleryInfo(
         session,
         match[1],

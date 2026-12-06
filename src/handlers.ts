@@ -4,6 +4,7 @@
 import { Session, h } from 'koishi'
 import type { Config } from './config'
 import { logger, bufferToDataURI, sleep, getErrorMessage, parsePageRange } from './utils'
+import { MESSAGES } from './messages'
 import type { SearchResult, Tag, MenuGallery } from './types'
 import { ApiService } from './services/api'
 import { NhentaiService } from './services/nhentai'
@@ -60,8 +61,7 @@ async function promptAnswer(session: Session, timeoutMs: number): Promise<string
 
 async function reportSendFailure(session: Session, filename: string, error: unknown): Promise<void> {
   logger.warn('发送 %s 失败: %o', filename, error)
-  const hint = `发送「${filename}」失败: ${getErrorMessage(error)}
-文件过大时可能是协议端的单帧上限导致，可以调小 imageCompression 的尺寸后重试。`
+  const hint = MESSAGES.sendFailed(filename, getErrorMessage(error))
   await session.send(hint).catch(() => undefined)
 }
 
@@ -288,17 +288,17 @@ async function handlePagination(
     if (displayedResults.length === 0) {
       if (state.currentDisplayPage > 1) {
         if (loadFailed) {
-          await session.send('加载更多结果失败，请检查网络连接或稍后重试。')
+          await session.send(MESSAGES.loadMoreFailed)
         } else {
-          await session.send('没有更多结果了。')
+          await session.send(MESSAGES.noMoreResults)
         }
         state.currentDisplayPage--
         continue
       } else {
         if (loadFailed) {
-          await session.send('搜索失败，请检查网络连接或稍后重试。')
+          await session.send(MESSAGES.searchFailed)
         } else {
-          await session.send(`未找到与"${query}"相关的漫画。`)
+          await session.send(MESSAGES.noResults(query))
         }
         break
       }
@@ -324,7 +324,7 @@ async function handlePagination(
 
     const reply = await promptAnswer(session, config.promptTimeout * 1000)
     if (!reply) {
-      await session.send('操作超时，已自动取消。')
+      await session.send(MESSAGES.operationTimeout)
       break
     }
 
@@ -340,10 +340,10 @@ async function handlePagination(
     if (outcome === 'invalid') {
       misses++
       if (misses >= 2) {
-        await session.send(`连续输错两次，已退出。回复 1-${displayedResults.length} 选择，或重新搜索。`)
+        await session.send(MESSAGES.promptExitAfterMisses(displayedResults.length))
         break
       }
-      await session.send(`回复 1-${displayedResults.length} 下载，F 下一页，B 上一页，N 退出。`)
+      await session.send(MESSAGES.promptRetry(displayedResults.length))
       continue
     }
     misses = 0
@@ -361,13 +361,13 @@ async function handleUserInput(
   const text = reply.trim()
 
   if (EXIT_INPUT.test(text)) {
-    await session.send('操作已取消。')
+    await session.send(MESSAGES.operationCancelled)
     return 'break'
   }
 
   if (NEXT_INPUT.test(text)) {
     if (state.currentDisplayPage >= totalDisplayPages) {
-      await session.send('已经是最后一页了。')
+      await session.send(MESSAGES.alreadyLastPage)
     } else {
       state.currentDisplayPage++
     }
@@ -376,7 +376,7 @@ async function handleUserInput(
 
   if (PREV_INPUT.test(text)) {
     if (state.currentDisplayPage <= 1) {
-      await session.send('已经是第一页了。')
+      await session.send(MESSAGES.alreadyFirstPage)
     } else {
       state.currentDisplayPage--
     }
@@ -408,7 +408,7 @@ export async function handleRandomWithInteraction(
     try {
       const randomId = await nhentaiService.getRandomGalleryId()
       if (!randomId) {
-        await session.send('获取随机画廊ID失败，请检查网络连接或稍后重试。')
+        await session.send(MESSAGES.randomIdFailed)
         break
       }
 
@@ -416,7 +416,7 @@ export async function handleRandomWithInteraction(
         // 菜单模式
         const result = await nhentaiService.getGalleryWithCover(randomId, { watermark: false })
         if (!result) {
-          await session.send(`获取画廊 ${randomId} 信息失败。`)
+          await session.send(MESSAGES.galleryInfoFailed(randomId))
           break
         }
 
@@ -426,11 +426,11 @@ export async function handleRandomWithInteraction(
 
         try {
           await menuService.sendDetailMenu(session, gallery, coverBuffer, true)
-          await session.send('[Y]下载 [F]换一个 [N]退出')
+          await session.send(MESSAGES.randomPrompt)
 
           const reply = await promptAnswer(session, config.promptTimeout * 1000)
           if (!reply) {
-            await session.send('操作超时，已自动取消。')
+            await session.send(MESSAGES.operationTimeout)
             break
           }
 
@@ -439,18 +439,18 @@ export async function handleRandomWithInteraction(
             await session.execute(`nh.download ${randomId}`)
             break
           } else if (REFRESH_INPUT.test(text)) {
-            await session.send('正在进行一次天降好运...')
+            await session.send(MESSAGES.randomLoading)
             continue
           } else if (NO_INPUT.test(text)) {
-            await session.send('操作已取消。')
+            await session.send(MESSAGES.operationCancelled)
             break
           } else {
-            await session.send('无效输入，操作已取消。')
+            await session.send(MESSAGES.invalidInputCancelled)
             break
           }
         } catch (error: any) {
           logger.error(`详细菜单处理失败: ${getErrorMessage(error)}`)
-          await session.send('菜单生成失败，将使用传统模式显示结果。')
+          await session.send(MESSAGES.menuFallback)
           // 切换到文本模式
           await handleRandomWithTextMode(session, randomId, nhentaiService, config)
           break
@@ -462,7 +462,7 @@ export async function handleRandomWithInteraction(
       }
     } catch (error: any) {
       logger.error(`[随机] 处理失败: %o`, error)
-      await session.send('操作失败，请稍后重试。')
+      await session.send(MESSAGES.operationFailed)
       break
     }
   }
@@ -479,7 +479,7 @@ async function handleRandomWithTextMode(
   while (true) {
     const result = await nhentaiService.getGalleryWithCover(currentId)
     if (!result) {
-      await session.send(`获取画廊 ${currentId} 信息失败。`)
+      await session.send(MESSAGES.galleryInfoFailed(currentId))
       break
     }
 
@@ -501,11 +501,11 @@ async function handleRandomWithTextMode(
       FORWARD_SUPPORTED_PLATFORMS,
     )
 
-    await session.send('[Y]下载 [F]换一个 [N]退出')
+    await session.send(MESSAGES.randomPrompt)
     const reply = await promptAnswer(session, config.promptTimeout * 1000)
 
     if (!reply) {
-      await session.send('操作超时，已自动取消。')
+      await session.send(MESSAGES.operationTimeout)
       break
     }
 
@@ -514,19 +514,19 @@ async function handleRandomWithTextMode(
       await session.execute(`nh.download ${currentId}`)
       break
     } else if (REFRESH_INPUT.test(text)) {
-      await session.send('正在进行一次天降好运...')
+      await session.send(MESSAGES.randomLoading)
       const randomId = await nhentaiService.getRandomGalleryId()
       if (!randomId) {
-        await session.send('获取随机画廊ID失败。')
+        await session.send(MESSAGES.randomIdFailedShort)
         break
       }
       currentId = randomId
       continue
     } else if (NO_INPUT.test(text)) {
-      await session.send('操作已取消。')
+      await session.send(MESSAGES.operationCancelled)
       break
     } else {
-      await session.send('无效输入，操作已取消。')
+      await session.send(MESSAGES.invalidInputCancelled)
       break
     }
   }
@@ -542,7 +542,7 @@ export async function handleIdSearchWithMenu(
   // 详情卡片会把封面合成进图片，无需水印
   const result = await nhentaiService.getGalleryWithCover(id, { watermark: false })
   if (!result) {
-    await session.send(`获取画廊 ${id} 信息失败，请检查ID是否正确。`)
+    await session.send(MESSAGES.galleryInfoFailed(id))
     return
   }
 
@@ -555,18 +555,18 @@ export async function handleIdSearchWithMenu(
 
     const reply = await promptAnswer(session, config.promptTimeout * 1000)
     if (!reply) {
-      await session.send('操作超时，已自动取消。')
+      await session.send(MESSAGES.operationTimeout)
     } else if (YES_INPUT.test(reply.trim())) {
       await session.execute(`nh.download ${id}`)
     } else if (NO_INPUT.test(reply.trim())) {
-      await session.send('操作已取消。')
+      await session.send(MESSAGES.operationCancelled)
     } else {
-       await session.send('无效输入，操作已取消。')
+       await session.send(MESSAGES.invalidInputCancelled)
     }
 
   } catch (error: any) {
     logger.error(`详细菜单处理失败: ${getErrorMessage(error)}`)
-    await session.send('菜单生成失败，将使用传统模式显示结果。')
+    await session.send(MESSAGES.menuFallback)
     await handleIdSearch(session, id, nhentaiService, config, {
       useForward: config.textMode.useForward,
       showTags: config.textMode.showTags,
@@ -586,7 +586,7 @@ export async function handleGalleryInfo(
   await session.send(quote(session) + `正在获取画廊 ${id} 信息…`)
   const result = await nhentaiService.getGalleryWithCover(id, { watermark: false })
   if (!result) {
-    await session.send(`获取画廊 ${id} 信息失败，请检查ID是否正确。`)
+    await session.send(MESSAGES.galleryInfoFailed(id))
     return
   }
 
@@ -629,7 +629,7 @@ export async function handleIdSearch(
 
   const result = await nhentaiService.getGalleryWithCover(id)
   if (!result) {
-    await session.send(`获取画廊 ${id} 信息失败，请检查ID是否正确。`)
+    await session.send(MESSAGES.galleryInfoFailed(id))
     return
   }
 
@@ -647,14 +647,14 @@ export async function handleIdSearch(
   await sendWithOptionalForward(session, messageContent, useForward, forwardSupportedPlatforms)
 
   if (promptDownload) {
-    await session.send(`是否下载 ID ${id} 的漫画? [Y/N]`)
+    await session.send(MESSAGES.downloadPrompt(id))
     const reply = await promptAnswer(session, config.promptTimeout * 1000)
     if (!reply) {
-      await session.send('操作超时，已自动取消。')
+      await session.send(MESSAGES.operationTimeout)
     } else if (YES_INPUT.test(reply.trim())) {
       await session.execute(`nh.download ${id}`)
     } else {
-      await session.send('操作已取消。')
+      await session.send(MESSAGES.operationCancelled)
     }
   }
 }
@@ -680,7 +680,7 @@ export async function handleKeywordSearchWithMenu(
   const initialResult = await apiService.searchGalleries(effectiveQuery, 1, sort)
 
   if (!initialResult || initialResult.result.length === 0) {
-    await session.send(`未找到与"${query}"相关的漫画。`)
+    await session.send(MESSAGES.noResults(query))
     return
   }
 
@@ -706,7 +706,7 @@ export async function handleKeywordSearchWithMenu(
     )
   } catch (error: any) {
     logger.error(`图片菜单处理失败: ${getErrorMessage(error)}`)
-    await session.send('菜单生成失败，将使用传统模式显示搜索结果。')
+    await session.send(MESSAGES.searchMenuFallback)
     await handleKeywordSearch(session, query, options, apiService, nhentaiService, config)
   }
 }
@@ -735,7 +735,7 @@ export async function handleKeywordSearch(
   const initialResult = await apiService.searchGalleries(effectiveQuery, 1, sort)
 
   if (!initialResult || initialResult.result.length === 0) {
-    await session.send(`未找到与"${query}"相关的漫画。`)
+    await session.send(MESSAGES.noResults(query))
     return
   }
 
@@ -833,7 +833,7 @@ export async function handleDownloadCommand(
   const onlyIndexes = range.indexes ?? retry?.onlyIndexes
 
   if (outputType === 'pdf' && !canvasAvailable()) {
-    await session.send('生成 PDF 需要 @napi-rs/canvas，但当前加载失败。请在 Koishi 项目目录执行 yarn install 后重启；也可以先用 -z 输出 ZIP。')
+    await session.send(MESSAGES.missingCanvasPdf)
     return
   }
 
@@ -852,7 +852,7 @@ export async function handleDownloadCommand(
 
     if ('error' in result) {
       if (result.error === CANCELLED) {
-        await session.send('已取消下载。')
+        await session.send(MESSAGES.downloadCancelled)
       } else {
         await session.send(result.error)
       }
@@ -997,7 +997,7 @@ export async function handleDownloadCommand(
 export async function handleCancelCommand(session: Session, nhentaiService: NhentaiService): Promise<void> {
   const cancelled = nhentaiService.tasks.cancelScope(sessionScope(session))
   if (!cancelled.length) {
-    await session.send('当前没有进行中的下载。')
+    await session.send(MESSAGES.noActiveTask)
     return
   }
   for (const task of cancelled) {
@@ -1023,7 +1023,7 @@ export async function handleRetryCommand(
 ): Promise<void> {
   const record = nhentaiService.tasks.takeFailed(sessionScope(session))
   if (!record) {
-    await session.send('没有可重试的失败页（记录保留 30 分钟）。')
+    await session.send(MESSAGES.noFailedTask)
     return
   }
 

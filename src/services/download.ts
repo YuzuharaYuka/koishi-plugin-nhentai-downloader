@@ -8,6 +8,7 @@ import * as path from 'path'
 import { mkdir, rm, writeFile } from 'fs/promises'
 import type { Config } from '../config'
 import { logger, getErrorMessage, sanitizeFilename } from '../utils'
+import { MESSAGES } from '../messages'
 import { DEFAULT_IMAGE_CDN, DEFAULT_THUMB_CDN, IMAGE_SEND_QUALITY, PROGRESS_UPDATE_INTERVAL_MS } from '../constants'
 import { Processor, DownloadedImage } from '../processor'
 import type { Gallery } from '../types'
@@ -662,7 +663,7 @@ export class DownloadManager {
 
       if (images.length === 0) {
         if (tempDir) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined)
-        return { error: '所有图片下载失败。' }
+        return { error: MESSAGES.noPages }
       }
 
       return {

@@ -4,6 +4,7 @@
 import { Context, Session } from 'koishi'
 import type { Config } from './config'
 import { logger } from './utils'
+import { MESSAGES } from './messages'
 import { Processor, initCanvasProcessor } from './processor'
 import { canvasAvailable } from './processors/canvas-processor'
 import { ApiService } from './services/api'
@@ -48,7 +49,7 @@ export class NhentaiPlugin {
   // 确保插件已初始化，否则向用户发送提示
   public ensureInitialized(session: Session): boolean {
     if (!this.isInitialized) {
-      void session.send('插件正在初始化，请稍候...').catch(() => undefined)
+      void session.send(MESSAGES.initializing).catch(() => undefined)
       return false
     }
     return true
